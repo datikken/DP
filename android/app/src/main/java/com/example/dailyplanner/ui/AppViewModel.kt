@@ -14,6 +14,14 @@ import com.example.dailyplanner.data.LinkListResult
 import com.example.dailyplanner.data.LinkRepository
 import com.example.dailyplanner.data.LinkResult
 import com.example.dailyplanner.data.LinkUpdateInput
+import com.example.dailyplanner.data.NOTE_CONTENT_MAX
+import com.example.dailyplanner.data.NOTE_NAME_MAX
+import com.example.dailyplanner.data.Note
+import com.example.dailyplanner.data.NoteCreateInput
+import com.example.dailyplanner.data.NoteDeleteResult
+import com.example.dailyplanner.data.NoteListResult
+import com.example.dailyplanner.data.NoteResult
+import com.example.dailyplanner.data.NoteUpdateInput
 import com.example.dailyplanner.data.SessionStore
 import com.example.dailyplanner.data.StoredSession
 import com.example.dailyplanner.data.db.AppDatabase
@@ -26,6 +34,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+/** The two CRUD modes the workspace can show. */
+enum class WorkspaceMode { LINKS, NOTES }
 
 /** A transient feedback message shown in the UI. */
 data class UiMessage(val text: String, val isError: Boolean = false)
@@ -44,6 +55,9 @@ data class AppUiState(
     val authMessage: String? = null,
     val authMessageIsError: Boolean = false,
 
+    // Workspace: which CRUD mode (Links or Notes) is showing
+    val workspaceMode: WorkspaceMode = WorkspaceMode.LINKS,
+
     // Links
     val links: List<Link> = emptyList(),
     val selectedId: Long? = null,
@@ -55,11 +69,22 @@ data class AppUiState(
     val searchQuery: String = "",
 
     // Editor dialog
-    val editor: LinkEditorState? = null
+    val editor: LinkEditorState? = null,
+
+    // Notes
+    val notes: List<Note> = emptyList(),
+    val selectedNoteId: Long? = null,
+    /** Filters notes by title or content. */
+    val noteSearchQuery: String = "",
+    val noteEditor: NoteEditorState? = null
 ) {
     /** The currently selected link, or null when nothing is selected. */
     val selectedLink: Link?
         get() = links.firstOrNull { it.id == selectedId }
+
+    /** The currently selected note, or null when nothing is selected. */
+    val selectedNote: Note?
+        get() = notes.firstOrNull { it.id == selectedNoteId }
 
     /**
      * Links matching the current [searchQuery] by name or URL (case-insensitive
@@ -72,6 +97,20 @@ data class AppUiState(
             return links.filter { link ->
                 (link.name?.contains(q, ignoreCase = true) == true) ||
                     link.url.contains(q, ignoreCase = true)
+            }
+        }
+
+    /**
+     * Notes matching the current [noteSearchQuery] by title or content
+     * (case-insensitive substring). With an empty query, all notes are returned.
+     */
+    val visibleNotes: List<Note>
+        get() {
+            val q = noteSearchQuery.trim()
+            if (q.isEmpty()) return notes
+            return notes.filter { note ->
+                note.name.contains(q, ignoreCase = true) ||
+                    note.content.contains(q, ignoreCase = true)
             }
         }
 }
@@ -88,6 +127,20 @@ data class LinkEditorState(
     val name: String = "",
     val httpStatus: String = "",
     val lastCheck: String = "",
+    val error: String? = null,
+    val saving: Boolean = false
+) {
+    val isEditing: Boolean get() = editingId != null
+}
+
+/**
+ * State of the note create/edit dialog. A note is a title plus a free-form
+ * body; mirrors the desktop note form.
+ */
+data class NoteEditorState(
+    val editingId: Long? = null,
+    val name: String = "",
+    val content: String = "",
     val error: String? = null,
     val saving: Boolean = false
 ) {
@@ -116,7 +169,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val saved = sessionStore.load()
             _state.update { it.copy(session = saved, sessionLoaded = true) }
-            if (saved != null) loadLinks()
+            if (saved != null) {
+                loadLinks()
+                loadNotes()
+            }
         }
     }
 
@@ -130,6 +186,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         it.copy(session = stored, authBusy = false, authMessage = null)
                     }
                     loadLinks()
+                    loadNotes()
                 }
             }
             is AuthResult.Failure -> {
@@ -186,10 +243,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     links = emptyList(),
                     selectedId = null,
                     editor = null,
+                    notes = emptyList(),
+                    selectedNoteId = null,
+                    noteEditor = null,
+                    workspaceMode = WorkspaceMode.LINKS,
                     message = null
                 )
             }
         }
+    }
+
+    /** Switches the workspace between Links and Notes. */
+    fun setWorkspaceMode(mode: WorkspaceMode) {
+        _state.update { it.copy(workspaceMode = mode) }
     }
 
     // ---- Links ----
@@ -489,6 +555,145 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { context.startActivity(intent) }.onFailure {
             _state.update {
                 it.copy(message = UiMessage("Could not open the browser.", isError = true))
+            }
+        }
+    }
+
+    // ---- Notes ----
+
+    private fun loadNotes() {
+        val session = _state.value.session ?: return
+        viewModelScope.launch {
+            when (val res = repository.listNotes(session.userId)) {
+                is NoteListResult.Success -> {
+                    _state.update { current ->
+                        val stillSelected = current.selectedNoteId
+                            ?.takeIf { id -> res.notes.any { it.id == id } }
+                        val selected = stillSelected ?: res.notes.firstOrNull()?.id
+                        current.copy(notes = res.notes, selectedNoteId = selected)
+                    }
+                }
+                is NoteListResult.Failure ->
+                    _state.update { it.copy(message = UiMessage(res.error, isError = true)) }
+            }
+        }
+    }
+
+    fun selectNote(id: Long) {
+        _state.update { it.copy(selectedNoteId = id) }
+    }
+
+    /** Updates the notes search query (filters by title or content). */
+    fun setNoteSearchQuery(query: String) {
+        _state.update { it.copy(noteSearchQuery = query) }
+    }
+
+    fun openCreateNote() {
+        _state.update { it.copy(noteEditor = NoteEditorState()) }
+    }
+
+    fun openEditNote(note: Note) {
+        _state.update {
+            it.copy(
+                noteEditor = NoteEditorState(
+                    editingId = note.id,
+                    name = note.name,
+                    content = note.content
+                )
+            )
+        }
+    }
+
+    fun closeNoteEditor() {
+        _state.update { it.copy(noteEditor = null) }
+    }
+
+    fun updateNoteEditor(transform: (NoteEditorState) -> NoteEditorState) {
+        _state.update { current ->
+            val editor = current.noteEditor ?: return@update current
+            current.copy(noteEditor = transform(editor))
+        }
+    }
+
+    /** Saves the note editor (create or update), validating the fields first. */
+    fun submitNoteEditor() {
+        val session = _state.value.session ?: return
+        val editor = _state.value.noteEditor ?: return
+
+        val name = editor.name.trim()
+        if (name.isEmpty()) {
+            updateNoteEditor { it.copy(error = "Note title is required.") }
+            return
+        }
+        if (name.length > NOTE_NAME_MAX) {
+            updateNoteEditor {
+                it.copy(error = "Note title must be at most $NOTE_NAME_MAX characters.")
+            }
+            return
+        }
+        if (editor.content.length > NOTE_CONTENT_MAX) {
+            updateNoteEditor { it.copy(error = "Note content is too long.") }
+            return
+        }
+
+        updateNoteEditor { it.copy(saving = true, error = null) }
+        viewModelScope.launch {
+            val result: NoteResult = try {
+                if (editor.editingId != null) {
+                    repository.updateNote(
+                        session.userId,
+                        editor.editingId,
+                        NoteUpdateInput(name = name, content = editor.content)
+                    )
+                } else {
+                    repository.createNote(
+                        session.userId,
+                        NoteCreateInput(name = name, content = editor.content)
+                    )
+                }
+            } catch (err: Exception) {
+                NoteResult.Failure("Something went wrong. Please try again.")
+            }
+
+            when (result) {
+                is NoteResult.Success -> {
+                    _state.update {
+                        it.copy(
+                            noteEditor = null,
+                            selectedNoteId = result.note.id,
+                            message = UiMessage(
+                                if (editor.editingId != null) "Note saved." else "Note created."
+                            )
+                        )
+                    }
+                    loadNotes()
+                }
+                is NoteResult.Failure ->
+                    updateNoteEditor { it.copy(saving = false, error = result.error) }
+            }
+        }
+    }
+
+    fun deleteNote(note: Note) {
+        val session = _state.value.session ?: return
+        viewModelScope.launch {
+            when (val res = repository.deleteNote(session.userId, note.id)) {
+                is NoteDeleteResult.Success -> {
+                    _state.update { current ->
+                        val remaining = current.notes.filterNot { it.id == note.id }
+                        current.copy(
+                            notes = remaining,
+                            selectedNoteId = if (current.selectedNoteId == note.id) {
+                                remaining.firstOrNull()?.id
+                            } else {
+                                current.selectedNoteId
+                            },
+                            message = UiMessage("Note deleted.")
+                        )
+                    }
+                }
+                is NoteDeleteResult.Failure ->
+                    _state.update { it.copy(message = UiMessage(res.error, isError = true)) }
             }
         }
     }

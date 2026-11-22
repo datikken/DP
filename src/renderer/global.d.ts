@@ -6,6 +6,11 @@ import type {
   LinkListResult,
   LinkResult,
   LinkUpdateInput,
+  NoteCreateInput,
+  NoteDeleteResult,
+  NoteListResult,
+  NoteResult,
+  NoteUpdateInput,
   OpenExternalResult,
 } from '../types';
 
@@ -30,7 +35,15 @@ declare global {
       pin: (id: number, pinned: boolean) => Promise<LinkResult>;
       openExternal: (url: string) => Promise<OpenExternalResult>;
     };
+    notes: {
+      list: () => Promise<NoteListResult>;
+      get: (id: number) => Promise<NoteResult>;
+      create: (input: NoteCreateInput) => Promise<NoteResult>;
+      update: (id: number, input: NoteUpdateInput) => Promise<NoteResult>;
+      remove: (id: number) => Promise<NoteDeleteResult>;
+    };
   }
 }
 
 export {};
+

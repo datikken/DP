@@ -6,7 +6,7 @@
   "author": "",
   "license": "MIT",
   "scripts": {
-    "build:renderer": "esbuild src/renderer/auth.ts src/renderer/links.ts --bundle --outdir=dist/renderer --platform=browser --format=iife",
+    "build:renderer": "esbuild src/renderer/auth.ts src/renderer/app.ts --bundle --outdir=dist/renderer --platform=browser --format=iife",
     "build:main": "esbuild src/main.ts src/preload.ts --bundle --outdir=dist --platform=node --format=cjs --external:electron --external:node-sqlite3-wasm",
     "build:css": "tailwindcss -i ./src/styles/tailwind.css -o ./dist/renderer/styles.css --minify",
     "copy:html": "node scripts/copy-html.js",

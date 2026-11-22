@@ -51,7 +51,7 @@ function setMode(next: Mode): void {
 }
 
 function goToMain(username: string): void {
-  window.location.href = 'links.html?user=' + encodeURIComponent(username);
+  window.location.href = 'app.html?user=' + encodeURIComponent(username);
 }
 
 // If a session is already remembered (the app was reopened while sitting in the

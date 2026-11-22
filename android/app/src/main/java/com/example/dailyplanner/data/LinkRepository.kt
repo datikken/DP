@@ -3,6 +3,7 @@ package com.example.dailyplanner.data
 import at.favre.lib.crypto.bcrypt.BCrypt
 import com.example.dailyplanner.data.db.AppDatabase
 import com.example.dailyplanner.data.db.LinkEntity
+import com.example.dailyplanner.data.db.NoteEntity
 import com.example.dailyplanner.data.db.UserEntity
 import com.example.dailyplanner.data.db.toDomain
 import com.example.dailyplanner.util.UrlValidation
@@ -23,6 +24,7 @@ class LinkRepository(
 ) {
     private val userDao = db.userDao()
     private val linkDao = db.linkDao()
+    private val noteDao = db.noteDao()
 
     private val timestampFormat =
         SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
@@ -229,5 +231,90 @@ class LinkRepository(
     private fun normalizeNullableText(value: String?): String? {
         val trimmed = value?.trim()
         return if (trimmed.isNullOrEmpty()) null else trimmed
+    }
+
+    // ---- Note CRUD (all scoped to the owning user) ----
+
+    suspend fun listNotes(userId: Long): NoteListResult =
+        withContext(Dispatchers.IO) {
+            val rows = noteDao.listForUser(userId).map { it.toDomain() }
+            NoteListResult.Success(rows)
+        }
+
+    suspend fun getNote(userId: Long, id: Long): NoteResult =
+        withContext(Dispatchers.IO) {
+            val row = noteDao.getForUser(userId, id)
+                ?: return@withContext NoteResult.Failure("Note not found.")
+            NoteResult.Success(row.toDomain())
+        }
+
+    suspend fun createNote(userId: Long, input: NoteCreateInput): NoteResult =
+        withContext(Dispatchers.IO) {
+            val fields = validateNoteFields(input.name, input.content)
+                ?: return@withContext NoteResult.Failure(
+                    noteValidationError(input.name, input.content)
+                )
+
+            val ts = now()
+            val id = noteDao.insert(
+                NoteEntity(
+                    userId = userId,
+                    name = fields.first,
+                    content = fields.second,
+                    createdAt = ts,
+                    updatedAt = ts
+                )
+            )
+            val created = noteDao.getForUser(userId, id)
+                ?: return@withContext NoteResult.Failure("Note not found.")
+            NoteResult.Success(created.toDomain())
+        }
+
+    suspend fun updateNote(userId: Long, id: Long, input: NoteUpdateInput): NoteResult =
+        withContext(Dispatchers.IO) {
+            if (noteDao.getForUser(userId, id) == null) {
+                return@withContext NoteResult.Failure("Note not found.")
+            }
+
+            val fields = validateNoteFields(input.name, input.content)
+                ?: return@withContext NoteResult.Failure(
+                    noteValidationError(input.name, input.content)
+                )
+
+            val changed = noteDao.update(
+                userId = userId,
+                id = id,
+                name = fields.first,
+                content = fields.second,
+                now = now()
+            )
+            if (changed == 0) return@withContext NoteResult.Failure("Note not found.")
+
+            val row = noteDao.getForUser(userId, id)
+                ?: return@withContext NoteResult.Failure("Note not found.")
+            NoteResult.Success(row.toDomain())
+        }
+
+    suspend fun deleteNote(userId: Long, id: Long): NoteDeleteResult =
+        withContext(Dispatchers.IO) {
+            val changed = noteDao.delete(userId, id)
+            if (changed == 0) NoteDeleteResult.Failure("Note not found.")
+            else NoteDeleteResult.Success(id)
+        }
+
+    /** Returns (title, body) with the title trimmed, or null when invalid. */
+    private fun validateNoteFields(name: String, content: String): Pair<String, String>? {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty() || trimmed.length > NOTE_NAME_MAX) return null
+        if (content.length > NOTE_CONTENT_MAX) return null
+        return trimmed to content
+    }
+
+    /** The message for a failed [validateNoteFields] check. */
+    private fun noteValidationError(name: String, content: String): String = when {
+        name.trim().isEmpty() -> "Note title is required."
+        name.trim().length > NOTE_NAME_MAX ->
+            "Note title must be at most $NOTE_NAME_MAX characters."
+        else -> "Note content is too long."
     }
 }

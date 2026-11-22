@@ -11,8 +11,15 @@ import type {
   LinkDeleteResult,
   LinkListResult,
   LinkResult,
-  LinkUpdateInput,
+    LinkUpdateInput,
+  Note,
+  NoteCreateInput,
+  NoteDeleteResult,
+  NoteListResult,
+  NoteResult,
+  NoteUpdateInput,
 } from './types';
+import { NOTE_CONTENT_MAX, NOTE_NAME_MAX } from './types';
 import { validateUrl } from './validation';
 
 let db: Database | null = null;
@@ -58,7 +65,20 @@ export function initDatabase(): Database {
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
 
-    CREATE INDEX IF NOT EXISTS idx_links_user_id ON links(user_id);
+        CREATE INDEX IF NOT EXISTS idx_links_user_id ON links(user_id);
+
+    CREATE TABLE IF NOT EXISTS notes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      content TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_notes_user_id ON notes(user_id);
+    CREATE INDEX IF NOT EXISTS idx_notes_user_updated ON notes(user_id, updated_at DESC);
   `);
 
   migrateLinksUrlShortNullable();
@@ -513,6 +533,117 @@ export function deleteLink(userId: number, id: number): LinkDeleteResult {
 
   if (Number(info.changes) === 0) {
     return { ok: false, error: 'Link not found.' };
+  }
+  return { ok: true, id };
+}
+
+// ---- Note CRUD (all scoped to the owning user) ----
+
+const NOTE_COLUMNS = 'id, user_id, name, content, created_at, updated_at';
+
+/**
+ * Ordering for the notes list: most recently edited first, with id as a stable
+ * tiebreaker so two notes saved in the same second never swap places.
+ */
+const NOTE_ORDER = 'updated_at DESC, id DESC';
+
+/** Result of validating a note's title/body, shared by create and update. */
+type NoteFields = { ok: true; name: string; content: string } | { ok: false; error: string };
+
+/**
+ * Validates and normalizes the user-supplied note fields.
+ *
+ * The title is required (it is how the note is identified in the sidebar); the
+ * body may be empty. Both are length-capped so a stray paste cannot bloat the
+ * database. Content is stored as-is (leading/trailing whitespace kept) because
+ * notes are plain text and formatting matters to the author.
+ */
+function validateNoteFields(input: { name?: unknown; content?: unknown }): NoteFields {
+  const name = String(input?.name ?? '').trim();
+  if (name === '') {
+    return { ok: false, error: 'Note title is required.' };
+  }
+  if (name.length > NOTE_NAME_MAX) {
+    return { ok: false, error: `Note title must be at most ${NOTE_NAME_MAX} characters.` };
+  }
+
+  const rawContent = input?.content;
+  const content = rawContent === null || rawContent === undefined ? '' : String(rawContent);
+  if (content.length > NOTE_CONTENT_MAX) {
+    return { ok: false, error: 'Note content is too long.' };
+  }
+
+  return { ok: true, name, content };
+}
+
+export function listNotes(userId: number): NoteListResult {
+  const database = getDb();
+  const rows = database
+    .prepare(`SELECT ${NOTE_COLUMNS} FROM notes WHERE user_id = ? ORDER BY ${NOTE_ORDER}`)
+    .all([userId]) as unknown as Note[];
+  return { ok: true, notes: rows };
+}
+
+export function getNote(userId: number, id: number): NoteResult {
+  const database = getDb();
+  const row = database
+    .prepare(`SELECT ${NOTE_COLUMNS} FROM notes WHERE id = ? AND user_id = ?`)
+    .get([id, userId]) as unknown as Note | null;
+  if (!row) {
+    return { ok: false, error: 'Note not found.' };
+  }
+  return { ok: true, note: row };
+}
+
+export function createNote(userId: number, input: NoteCreateInput): NoteResult {
+  const fields = validateNoteFields(input);
+  if (!fields.ok) {
+    return { ok: false, error: fields.error };
+  }
+
+  const database = getDb();
+  const info = database
+    .prepare('INSERT INTO notes (user_id, name, content) VALUES (?, ?, ?)')
+    .run([userId, fields.name, fields.content]);
+
+  return getNote(userId, Number(info.lastInsertRowid));
+}
+
+export function updateNote(
+  userId: number,
+  id: number,
+  input: NoteUpdateInput
+): NoteResult {
+  const existing = getNote(userId, id);
+  if (!existing.ok) {
+    return existing;
+  }
+
+  const fields = validateNoteFields(input);
+  if (!fields.ok) {
+    return { ok: false, error: fields.error };
+  }
+
+  const database = getDb();
+  database
+    .prepare(
+      `UPDATE notes
+         SET name = ?, content = ?, updated_at = datetime('now')
+       WHERE id = ? AND user_id = ?`
+    )
+    .run([fields.name, fields.content, id, userId]);
+
+  return getNote(userId, id);
+}
+
+export function deleteNote(userId: number, id: number): NoteDeleteResult {
+  const database = getDb();
+  const info = database
+    .prepare('DELETE FROM notes WHERE id = ? AND user_id = ?')
+    .run([id, userId]);
+
+  if (Number(info.changes) === 0) {
+    return { ok: false, error: 'Note not found.' };
   }
   return { ok: true, id };
 }

@@ -8,14 +8,15 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [UserEntity::class, LinkEntity::class],
-    version = 3,
+    entities = [UserEntity::class, LinkEntity::class, NoteEntity::class],
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
 
     abstract fun userDao(): UserDao
     abstract fun linkDao(): LinkDao
+    abstract fun noteDao(): NoteDao
 
     companion object {
         @Volatile
@@ -32,7 +33,8 @@ abstract class AppDatabase : RoomDatabase() {
                 //  v1: url_short NOT NULL
                 //  v2: url_short nullable, added pinned + position
                 //  v3: url_short renamed to name
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                //  v4: added the notes table
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }
@@ -96,3 +98,30 @@ private val MIGRATION_2_3 = object : Migration(2, 3) {
         db.execSQL("ALTER TABLE links RENAME COLUMN url_short TO name")
     }
 }
+
+/**
+ * v3 -> v4: add the `notes` table (same schema as the desktop app) plus the
+ * indexes used to list a user's notes newest-first. Existing links are untouched.
+ */
+private val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS notes (
+              id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              user_id INTEGER NOT NULL,
+              name TEXT NOT NULL,
+              content TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL DEFAULT (datetime('now')),
+              updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+              FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_notes_user_id ON notes(user_id)")
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS index_notes_user_id_updated_at ON notes(user_id, updated_at)"
+        )
+    }
+}
+

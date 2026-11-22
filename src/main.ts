@@ -14,12 +14,24 @@ import {
   deleteLink,
   recordLinkCheck,
   touchLastCheck,
+  listNotes,
+  getNote,
+  createNote,
+  updateNote,
+  deleteNote,
 } from './database';
 import { checkUrlStatus } from './checker';
 import { importLegacyData } from './migrate-legacy';
 import { clearSession, loadSession, saveSession } from './session';
 import { createTrayIcon } from './tray-icon';
-import type { AuthResult, LinkCreateInput, LinkCheckResult, LinkUpdateInput } from './types';
+import type {
+  AuthResult,
+  LinkCreateInput,
+  LinkCheckResult,
+  LinkUpdateInput,
+  NoteCreateInput,
+  NoteUpdateInput,
+} from './types';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -108,7 +120,7 @@ function createWindow(): void {
  */
 function loadLandingPage(win: BrowserWindow): void {
   if (currentUserId !== null && currentUsername !== null) {
-    win.loadFile(path.join(__dirname, 'renderer', 'links.html'), {
+    win.loadFile(path.join(__dirname, 'renderer', 'app.html'), {
       query: { user: currentUsername },
     });
   } else {
@@ -368,6 +380,59 @@ ipcMain.handle('link:openExternal', async (_event, { url }: { url: string }) => 
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Could not open the browser.' };
   }
+});
+
+// ---- IPC handlers for note CRUD ----
+
+ipcMain.handle('note:list', () => {
+  const userId = requireUser();
+  if (userId === null) {
+    return { ok: false, error: 'Not authenticated.' };
+  }
+  return listNotes(userId);
+});
+
+ipcMain.handle('note:get', (_event, { id }: { id: number }) => {
+  const userId = requireUser();
+  if (userId === null) {
+    return { ok: false, error: 'Not authenticated.' };
+  }
+  return getNote(userId, Number(id));
+});
+
+ipcMain.handle('note:create', (_event, { input }: { input: NoteCreateInput }) => {
+  const userId = requireUser();
+  if (userId === null) {
+    return { ok: false, error: 'Not authenticated.' };
+  }
+  try {
+    return createNote(userId, input);
+  } catch (err) {
+    return { ok: false, error: `Could not save the note: ${String(err)}` };
+  }
+});
+
+ipcMain.handle(
+  'note:update',
+  (_event, { id, input }: { id: number; input: NoteUpdateInput }) => {
+    const userId = requireUser();
+    if (userId === null) {
+      return { ok: false, error: 'Not authenticated.' };
+    }
+    try {
+      return updateNote(userId, Number(id), input);
+    } catch (err) {
+      return { ok: false, error: `Could not save the note: ${String(err)}` };
+    }
+  }
+);
+
+ipcMain.handle('note:delete', (_event, { id }: { id: number }) => {
+  const userId = requireUser();
+  if (userId === null) {
+    return { ok: false, error: 'Not authenticated.' };
+  }
+  return deleteNote(userId, Number(id));
 });
 
 // ---- App lifecycle ----

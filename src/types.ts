@@ -71,3 +71,49 @@ export type OpenExternalResult =
   | { ok: true }
   | { ok: false; error: string };
 
+// ---- Notes ----
+
+/**
+ * A note: a titled, free-form long-text record owned by a user.
+ * `name` is the title (required), `content` the body.
+ */
+export interface Note {
+  id: number;
+  user_id: number;
+  /** Note title. Required, at most NOTE_NAME_MAX chars. */
+  name: string;
+  /** Note body: long free-form text; empty string when the note is blank. */
+  content: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Fields required to create a note. Content is optional on creation. */
+export interface NoteCreateInput {
+  name: string;
+  content?: string | null;
+}
+
+/** Fields a user may set when updating a note. */
+export interface NoteUpdateInput {
+  name: string;
+  content?: string | null;
+}
+
+export type NoteResult =
+  | { ok: true; note: Note }
+  | { ok: false; error: string };
+
+export type NoteListResult =
+  | { ok: true; notes: Note[] }
+  | { ok: false; error: string };
+
+export type NoteDeleteResult =
+  | { ok: true; id: number }
+  | { ok: false; error: string };
+
+/** Maximum length of a note title. */
+export const NOTE_NAME_MAX = 200;
+/** Maximum length of a note body (1 MiB of characters). */
+export const NOTE_CONTENT_MAX = 1_000_000;
+

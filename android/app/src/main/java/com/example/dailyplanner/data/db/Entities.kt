@@ -6,6 +6,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.example.dailyplanner.data.Link
+import com.example.dailyplanner.data.Note
 
 @Entity(
     tableName = "users",
@@ -61,3 +62,40 @@ fun LinkEntity.toDomain(): Link = Link(
     pinned = pinned == 1,
     position = position
 )
+
+@Entity(
+    tableName = "notes",
+    foreignKeys = [
+        ForeignKey(
+            entity = UserEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["user_id"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["user_id"]),
+        Index(value = ["user_id", "updated_at"])
+    ]
+)
+data class NoteEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "user_id") val userId: Long,
+    /** Note title. Required. */
+    val name: String,
+    /** Note body: long free-form text; empty string when blank. */
+    val content: String,
+    @ColumnInfo(name = "created_at") val createdAt: String,
+    @ColumnInfo(name = "updated_at") val updatedAt: String
+)
+
+/** Maps the persisted note row to the domain model. */
+fun NoteEntity.toDomain(): Note = Note(
+    id = id,
+    userId = userId,
+    name = name,
+    content = content,
+    createdAt = createdAt,
+    updatedAt = updatedAt
+)
+

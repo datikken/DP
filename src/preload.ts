@@ -7,6 +7,11 @@ import type {
   LinkListResult,
   LinkResult,
   LinkUpdateInput,
+  NoteCreateInput,
+  NoteDeleteResult,
+  NoteListResult,
+  NoteResult,
+  NoteUpdateInput,
   OpenExternalResult,
 } from './types';
 
@@ -49,8 +54,22 @@ const linksApi = {
     ipcRenderer.invoke('link:openExternal', { url }),
 };
 
+const notesApi = {
+  list: (): Promise<NoteListResult> => ipcRenderer.invoke('note:list'),
+  get: (id: number): Promise<NoteResult> => ipcRenderer.invoke('note:get', { id }),
+  create: (input: NoteCreateInput): Promise<NoteResult> =>
+    ipcRenderer.invoke('note:create', { input }),
+  update: (id: number, input: NoteUpdateInput): Promise<NoteResult> =>
+    ipcRenderer.invoke('note:update', { id, input }),
+  remove: (id: number): Promise<NoteDeleteResult> =>
+    ipcRenderer.invoke('note:delete', { id }),
+};
+
 contextBridge.exposeInMainWorld('auth', authApi);
 contextBridge.exposeInMainWorld('links', linksApi);
+contextBridge.exposeInMainWorld('notes', notesApi);
 
 export type AuthApi = typeof authApi;
 export type LinksApi = typeof linksApi;
+export type NotesApi = typeof notesApi;
+

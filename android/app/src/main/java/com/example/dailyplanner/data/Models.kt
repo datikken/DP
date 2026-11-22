@@ -63,3 +63,52 @@ data class CheckOutcome(
     val status: Int,
     val error: String?
 )
+
+// ---- Notes ----
+
+/**
+ * A titled free-form note owned by a user. [name] is the title (required),
+ * [content] is the body (may be empty).
+ */
+data class Note(
+    val id: Long,
+    val userId: Long,
+    val name: String,
+    val content: String,
+    val createdAt: String?,
+    val updatedAt: String?
+)
+
+/** Fields required to create a note. Content is optional on creation. */
+data class NoteCreateInput(
+    val name: String,
+    val content: String = ""
+)
+
+/** Fields a user may set when updating a note. */
+data class NoteUpdateInput(
+    val name: String,
+    val content: String = ""
+)
+
+sealed interface NoteResult {
+    data class Success(val note: Note) : NoteResult
+    data class Failure(val error: String) : NoteResult
+}
+
+sealed interface NoteListResult {
+    data class Success(val notes: List<Note>) : NoteListResult
+    data class Failure(val error: String) : NoteListResult
+}
+
+sealed interface NoteDeleteResult {
+    data class Success(val id: Long) : NoteDeleteResult
+    data class Failure(val error: String) : NoteDeleteResult
+}
+
+/** Maximum length of a note title (mirrors the desktop NOTE_NAME_MAX). */
+const val NOTE_NAME_MAX = 200
+
+/** Maximum length of a note body (mirrors the desktop NOTE_CONTENT_MAX). */
+const val NOTE_CONTENT_MAX = 1_000_000
+
