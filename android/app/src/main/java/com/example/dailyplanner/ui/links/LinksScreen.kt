@@ -3,13 +3,16 @@ package com.example.dailyplanner.ui.links
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -18,6 +21,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.ArrowDropUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.HorizontalDivider
@@ -28,6 +33,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
@@ -52,6 +58,7 @@ import com.example.dailyplanner.ui.theme.Base700
 import com.example.dailyplanner.ui.theme.Base800
 import com.example.dailyplanner.ui.theme.Base900
 import com.example.dailyplanner.ui.theme.Brand
+import com.example.dailyplanner.ui.theme.BrandLight
 import com.example.dailyplanner.ui.theme.RedLight
 import com.example.dailyplanner.ui.theme.Slate200
 import com.example.dailyplanner.ui.theme.Slate500
@@ -94,8 +101,14 @@ fun LinksScreen(
     }
 
     var pendingDelete by remember { mutableStateOf<Link?>(null) }
-
+    var showSearchList by remember { mutableStateOf(state.selectedLink == null) }
     val isWide = LocalConfiguration.current.screenWidthDp >= 720
+
+    LaunchedEffect(state.selectedLink) {
+        if (state.selectedLink == null) {
+            showSearchList = true
+        }
+    }
 
     Box(Modifier.fillMaxSize().background(Base900)) {
         if (isWide) {
@@ -125,26 +138,36 @@ fun LinksScreen(
             }
         } else {
             Column(Modifier.fillMaxSize()) {
-                DetailPanel(
-                    state = state,
-                    modifier = Modifier.weight(3f),
-                    onEdit = onEdit,
-                    onDelete = { pendingDelete = it },
-                    onCheck = onCheck,
-                    onOpenUrl = { onOpenExternal(context, it.url) },
-                    onLogout = onLogout
-                )
-                HorizontalDivider(color = Base700)
-                Sidebar(
-                    state = state,
-                    modifier = Modifier.fillMaxWidth().weight(2f),
-                    onSelect = onSelect,
-                    onCreate = onCreate,
-                    onCheck = onCheck,
-                    onRefreshAll = onRefreshAll,
-                    onTogglePin = onTogglePin,
-                    onReorder = onReorder,
-                    onSearchQueryChange = onSearchQueryChange
+                if (showSearchList) {
+                    Sidebar(
+                        state = state,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        onSelect = { linkId ->
+                            onSelect(linkId)
+                            showSearchList = false
+                        },
+                        onCreate = onCreate,
+                        onCheck = onCheck,
+                        onRefreshAll = onRefreshAll,
+                        onTogglePin = onTogglePin,
+                        onReorder = onReorder,
+                        onSearchQueryChange = onSearchQueryChange
+                    )
+                } else {
+                    DetailPanel(
+                        state = state,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        onEdit = onEdit,
+                        onDelete = { pendingDelete = it },
+                        onCheck = onCheck,
+                        onOpenUrl = { onOpenExternal(context, it.url) },
+                        onLogout = onLogout
+                    )
+                }
+
+                SearchListToggleBar(
+                    showSearchList = showSearchList,
+                    onToggle = { showSearchList = !showSearchList }
                 )
             }
         }
@@ -304,3 +327,43 @@ private fun SearchField(
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search)
     )
 }
+
+@Composable
+private fun SearchListToggleBar(
+    showSearchList: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = Base800,
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+    ) {
+        Column {
+            HorizontalDivider(color = Base700)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (showSearchList) Icons.Filled.ArrowDropDown else Icons.Filled.ArrowDropUp,
+                    contentDescription = if (showSearchList) "Hide search list" else "Show search list",
+                    tint = BrandLight,
+                    modifier = Modifier.size(28.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (showSearchList) "Hide Search & List" else "Show Search & List",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Slate200
+                )
+            }
+        }
+    }
+}
+

@@ -154,14 +154,15 @@ private fun ModeTab(
         modifier = modifier
             .clickable(onClick = onClick)
             .background(if (selected) Brand.copy(alpha = 0.15f) else Color.Transparent)
-            .padding(vertical = 12.dp),
+            .height(48.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) BrandLight else Slate400
+            color = if (selected) BrandLight else Slate400,
+            modifier = Modifier.padding(vertical = 12.dp)
         )
         if (selected) {
             Box(

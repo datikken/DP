@@ -16,7 +16,8 @@
     "icon": "node scripts/make-icon.js",
     "icon:android": "node scripts/make-android-icons.js",
     "pack:win": "npm run icon && npm run build && electron-builder --win --x64 --dir --config electron-builder.config.js",
-    "dist:win": "npm run icon && npm run build && electron-builder --win --x64 --config electron-builder.config.js"
+    "dist:win": "npm run icon && npm run build && electron-builder --win --x64 --config electron-builder.config.js",
+    "dist:linux": "npm run icon && npm run build && electron-builder --linux --config electron-builder.config.js"
   },
   "devDependencies": {
     "electron": "^34.0.0",

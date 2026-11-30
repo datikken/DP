@@ -22,6 +22,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.ArrowDropUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -34,9 +36,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,7 +87,14 @@ fun NotesScreen(
     onCloseEditor: () -> Unit
 ) {
     var pendingDelete by remember { mutableStateOf<Note?>(null) }
+    var showSearchList by remember { mutableStateOf(state.selectedNote == null) }
     val isWide = LocalConfiguration.current.screenWidthDp >= 720
+
+    LaunchedEffect(state.selectedNote) {
+        if (state.selectedNote == null) {
+            showSearchList = true
+        }
+    }
 
     Box(Modifier.fillMaxSize().background(Base900)) {
         if (isWide) {
@@ -105,19 +116,29 @@ fun NotesScreen(
             }
         } else {
             Column(Modifier.fillMaxSize()) {
-                NoteDetail(
-                    note = state.selectedNote,
-                    modifier = Modifier.weight(3f),
-                    onEdit = onEdit,
-                    onDelete = { pendingDelete = it }
-                )
-                HorizontalDivider(color = Base700)
-                NoteList(
-                    state = state,
-                    modifier = Modifier.fillMaxWidth().weight(2f),
-                    onSelect = onSelect,
-                    onCreate = onCreate,
-                    onSearchQueryChange = onSearchQueryChange
+                if (showSearchList) {
+                    NoteList(
+                        state = state,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        onSelect = { noteId ->
+                            onSelect(noteId)
+                            showSearchList = false
+                        },
+                        onCreate = onCreate,
+                        onSearchQueryChange = onSearchQueryChange
+                    )
+                } else {
+                    NoteDetail(
+                        note = state.selectedNote,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        onEdit = onEdit,
+                        onDelete = { pendingDelete = it }
+                    )
+                }
+
+                SearchListToggleBar(
+                    showSearchList = showSearchList,
+                    onToggle = { showSearchList = !showSearchList }
                 )
             }
         }
@@ -423,3 +444,43 @@ private fun notePreview(content: String): String {
     val line = content.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
     return line ?: "empty note"
 }
+
+@Composable
+private fun SearchListToggleBar(
+    showSearchList: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = Base800,
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+    ) {
+        Column {
+            HorizontalDivider(color = Base700)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (showSearchList) Icons.Filled.ArrowDropDown else Icons.Filled.ArrowDropUp,
+                    contentDescription = if (showSearchList) "Hide search list" else "Show search list",
+                    tint = BrandLight,
+                    modifier = Modifier.size(28.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (showSearchList) "Hide Search & List" else "Show Search & List",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Slate200
+                )
+            }
+        }
+    }
+}
+

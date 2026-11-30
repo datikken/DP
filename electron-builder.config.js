@@ -52,6 +52,15 @@ module.exports = {
     artifactName: '${productName}-Setup-${version}-${arch}.${ext}',
   },
 
+  linux: {
+    target: ['AppImage', 'pacman'],
+    category: 'Utility',
+    icon: 'build/icon.png',
+    maintainer: 'DailyPlanner',
+    synopsis: 'A personal link manager with SQLite storage',
+    description: 'DailyPlanner is a personal link manager (URL list with HTTP status checks, pinning, reorder and local accounts) that stores all data locally.',
+  },
+
   nsis: {
     // Per-user install: no UAC elevation required, fits an app that stores its
     // database in %APPDATA%.
