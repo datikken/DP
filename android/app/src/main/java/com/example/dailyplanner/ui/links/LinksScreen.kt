@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -103,12 +104,6 @@ fun LinksScreen(
     var pendingDelete by remember { mutableStateOf<Link?>(null) }
     var showSearchList by remember { mutableStateOf(state.selectedLink == null) }
     val isWide = LocalConfiguration.current.screenWidthDp >= 720
-
-    LaunchedEffect(state.selectedLink) {
-        if (state.selectedLink == null) {
-            showSearchList = true
-        }
-    }
 
     Box(Modifier.fillMaxSize().background(Base900)) {
         if (isWide) {

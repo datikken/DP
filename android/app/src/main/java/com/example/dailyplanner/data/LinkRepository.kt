@@ -305,14 +305,13 @@ class LinkRepository(
     /** Returns (title, body) with the title trimmed, or null when invalid. */
     private fun validateNoteFields(name: String, content: String): Pair<String, String>? {
         val trimmed = name.trim()
-        if (trimmed.isEmpty() || trimmed.length > NOTE_NAME_MAX) return null
+        if (trimmed.length > NOTE_NAME_MAX) return null
         if (content.length > NOTE_CONTENT_MAX) return null
         return trimmed to content
     }
 
     /** The message for a failed [validateNoteFields] check. */
     private fun noteValidationError(name: String, content: String): String = when {
-        name.trim().isEmpty() -> "Note title is required."
         name.trim().length > NOTE_NAME_MAX ->
             "Note title must be at most $NOTE_NAME_MAX characters."
         else -> "Note content is too long."

@@ -102,13 +102,10 @@ fun AppRoot(viewModel: AppViewModel) {
                         WorkspaceMode.NOTES -> NotesScreen(
                             state = state,
                             onSelect = viewModel::selectNote,
-                            onCreate = viewModel::openCreateNote,
-                            onEdit = viewModel::openEditNote,
+                            onCreate = viewModel::createNewNote,
+                            onUpdateNote = viewModel::updateNote,
                             onDelete = viewModel::deleteNote,
-                            onSearchQueryChange = viewModel::setNoteSearchQuery,
-                            onUpdateEditor = viewModel::updateNoteEditor,
-                            onSubmitEditor = viewModel::submitNoteEditor,
-                            onCloseEditor = viewModel::closeNoteEditor
+                            onSearchQueryChange = viewModel::setNoteSearchQuery
                         )
                     }
                 }

@@ -674,6 +674,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun createNewNote() {
+        val session = _state.value.session ?: return
+        viewModelScope.launch {
+            when (val res = repository.createNote(
+                session.userId,
+                NoteCreateInput(name = "", content = "")
+            )) {
+                is NoteResult.Success -> {
+                    _state.update {
+                        it.copy(
+                            selectedNoteId = res.note.id,
+                            message = UiMessage("Note created.")
+                        )
+                    }
+                    loadNotes()
+                }
+                is NoteResult.Failure -> {
+                    _state.update { it.copy(message = UiMessage(res.error, isError = true)) }
+                }
+            }
+        }
+    }
+
+    fun updateNote(id: Long, name: String, content: String) {
+        val session = _state.value.session ?: return
+        val trimmedName = name.trim()
+        if (trimmedName.isEmpty()) return
+        viewModelScope.launch {
+            when (val res = repository.updateNote(
+                session.userId,
+                id,
+                NoteUpdateInput(name = trimmedName, content = content)
+            )) {
+                is NoteResult.Success -> {
+                    loadNotes()
+                }
+                is NoteResult.Failure -> {
+                    _state.update { it.copy(message = UiMessage(res.error, isError = true)) }
+                }
+            }
+        }
+    }
+
     fun deleteNote(note: Note) {
         val session = _state.value.session ?: return
         viewModelScope.launch {

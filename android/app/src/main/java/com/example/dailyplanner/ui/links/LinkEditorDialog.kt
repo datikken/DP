@@ -79,42 +79,6 @@ fun LinkEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (editor.isEditing) {
-                    Spacer(Modifier.height(12.dp))
-                    Row(Modifier.fillMaxWidth()) {
-                        Column(Modifier.weight(1f)) {
-                            FieldLabel("HTTP Status")
-                            OutlinedTextField(
-                                value = editor.httpStatus,
-                                onValueChange = { v -> onUpdate { it.copy(httpStatus = v) } },
-                                singleLine = true,
-                                enabled = !editor.saving,
-                                placeholder = { Text("200", color = Slate500) },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                colors = editorFieldColors(),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        Spacer(Modifier.padding(horizontal = 6.dp))
-                        Column(Modifier.weight(1f)) {
-                            FieldLabel("Last Check")
-                            OutlinedTextField(
-                                value = editor.lastCheck,
-                                onValueChange = { v -> onUpdate { it.copy(lastCheck = v) } },
-                                singleLine = true,
-                                enabled = !editor.saving,
-                                placeholder = { Text("YYYY-MM-DD HH:MM", color = Slate500) },
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Text,
-                                    imeAction = ImeAction.Done
-                                ),
-                                colors = editorFieldColors(),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                }
-
                 if (editor.error != null) {
                     Text(
                         text = editor.error,

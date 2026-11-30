@@ -26,8 +26,10 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowDropUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -79,22 +81,13 @@ fun NotesScreen(
     state: AppUiState,
     onSelect: (Long) -> Unit,
     onCreate: () -> Unit,
-    onEdit: (Note) -> Unit,
+    onUpdateNote: (Long, String, String) -> Unit,
     onDelete: (Note) -> Unit,
-    onSearchQueryChange: (String) -> Unit,
-    onUpdateEditor: ((NoteEditorState) -> NoteEditorState) -> Unit,
-    onSubmitEditor: () -> Unit,
-    onCloseEditor: () -> Unit
+    onSearchQueryChange: (String) -> Unit
 ) {
     var pendingDelete by remember { mutableStateOf<Note?>(null) }
     var showSearchList by remember { mutableStateOf(state.selectedNote == null) }
     val isWide = LocalConfiguration.current.screenWidthDp >= 720
-
-    LaunchedEffect(state.selectedNote) {
-        if (state.selectedNote == null) {
-            showSearchList = true
-        }
-    }
 
     Box(Modifier.fillMaxSize().background(Base900)) {
         if (isWide) {
@@ -103,14 +96,16 @@ fun NotesScreen(
                     state = state,
                     modifier = Modifier.width(320.dp).fillMaxHeight(),
                     onSelect = onSelect,
-                    onCreate = onCreate,
+                    onCreate = {
+                        onCreate()
+                    },
                     onSearchQueryChange = onSearchQueryChange
                 )
                 VerticalDivider(color = Base700)
                 NoteDetail(
                     note = state.selectedNote,
                     modifier = Modifier.weight(1f),
-                    onEdit = onEdit,
+                    onUpdateNote = onUpdateNote,
                     onDelete = { pendingDelete = it }
                 )
             }
@@ -124,14 +119,17 @@ fun NotesScreen(
                             onSelect(noteId)
                             showSearchList = false
                         },
-                        onCreate = onCreate,
+                        onCreate = {
+                            onCreate()
+                            showSearchList = false
+                        },
                         onSearchQueryChange = onSearchQueryChange
                     )
                 } else {
                     NoteDetail(
                         note = state.selectedNote,
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        onEdit = onEdit,
+                        onUpdateNote = onUpdateNote,
                         onDelete = { pendingDelete = it }
                     )
                 }
@@ -153,15 +151,6 @@ fun NotesScreen(
                 onDismiss = { pendingDelete = null }
             )
         }
-
-        state.noteEditor?.let { editor ->
-            NoteEditorDialog(
-                editor = editor,
-                onUpdate = onUpdateEditor,
-                onSubmit = onSubmitEditor,
-                onDismiss = onCloseEditor
-            )
-        }
     }
 }
 
@@ -175,7 +164,7 @@ private fun NoteList(
 ) {
     Column(modifier.background(Base800)) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 32.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -280,7 +269,7 @@ private fun NoteRow(note: Note, selected: Boolean, onClick: () -> Unit) {
 private fun NoteDetail(
     note: Note?,
     modifier: Modifier = Modifier,
-    onEdit: (Note) -> Unit,
+    onUpdateNote: (Long, String, String) -> Unit,
     onDelete: (Note) -> Unit
 ) {
     Box(modifier.background(Base800).padding(16.dp)) {
@@ -296,35 +285,61 @@ private fun NoteDetail(
             return@Box
         }
 
+        var titleText by remember(note.id) { mutableStateOf(note.name) }
+        var contentText by remember(note.id) { mutableStateOf(note.content) }
+        var hasFocus by remember(note.id) { mutableStateOf(false) }
+
+        fun saveIfChanged() {
+            if (titleText.trim().isEmpty() && contentText.trim().isEmpty()) {
+                onDelete(note)
+                return
+            }
+            val finalTitle = if (titleText.trim().isEmpty()) "Untitled" else titleText
+            if (finalTitle != note.name || contentText != note.content) {
+                onUpdateNote(note.id, finalTitle, contentText)
+            }
+        }
+
+        DisposableEffect(note.id) {
+            onDispose {
+                saveIfChanged()
+            }
+        }
+
         Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = note.name.ifBlank { "Untitled" },
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Slate100,
-                    maxLines = 2,
-                    modifier = Modifier.weight(1f)
+                OutlinedTextField(
+                    value = titleText,
+                    onValueChange = { titleText = it },
+                    singleLine = true,
+                    placeholder = { Text("Note title...", color = Slate500) },
+                    textStyle = LocalTextStyle.current.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Slate100),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Base700,
+                        unfocusedContainerColor = Color.Transparent,
+                        focusedBorderColor = Brand,
+                        unfocusedBorderColor = Color.Transparent,
+                        cursorColor = Brand
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .onFocusChanged { focusState ->
+                            if (!focusState.isFocused && hasFocus) {
+                                saveIfChanged()
+                            }
+                            if (focusState.isFocused) hasFocus = true
+                        }
                 )
-                Row {
-                    IconButton(onClick = { onEdit(note) }) {
-                        Icon(
-                            Icons.Filled.Edit,
-                            contentDescription = "Edit note",
-                            tint = Slate400
-                        )
-                    }
-                    IconButton(onClick = { onDelete(note) }) {
-                        Icon(
-                            Icons.Filled.Delete,
-                            contentDescription = "Delete note",
-                            tint = RedLight
-                        )
-                    }
+                IconButton(onClick = { onDelete(note) }) {
+                    Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = "Delete note",
+                        tint = RedLight
+                    )
                 }
             }
 
@@ -347,15 +362,28 @@ private fun NoteDetail(
             HorizontalDivider(color = Base600)
             Spacer(Modifier.height(12.dp))
 
-            val isEmpty = note.content.trim().isEmpty()
-            Text(
-                text = if (isEmpty) "(empty note)" else note.content,
-                fontSize = 14.sp,
-                color = if (isEmpty) Slate500 else Slate200,
+            OutlinedTextField(
+                value = contentText,
+                onValueChange = { contentText = it },
+                placeholder = { Text("Write anything here...", color = Slate500) },
+                textStyle = LocalTextStyle.current.copy(fontSize = 14.sp, color = Slate200),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = Base700,
+                    unfocusedContainerColor = Color.Transparent,
+                    focusedBorderColor = Brand,
+                    unfocusedBorderColor = Color.Transparent,
+                    cursorColor = Brand
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
+                    .onFocusChanged { focusState ->
+                        if (!focusState.isFocused && hasFocus) {
+                            saveIfChanged()
+                        }
+                        if (focusState.isFocused) hasFocus = true
+                    }
             )
         }
     }
