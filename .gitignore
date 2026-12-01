@@ -1,4 +1,4 @@
-﻿# =============================================================================
+# =============================================================================
 # .gitignore — DailyPlanner
 #
 # Rule of thumb: commit only SOURCE + CONFIG. Never commit anything that is
@@ -17,10 +17,12 @@ Thumbs.db
 # ---- Secrets & signing keys (NEVER commit these) ----------------------------
 # Windows code-signing / Android keystores and their passwords.
 *.jks
+*.jks.old-*
 *.keystore
 *.p12
 keystore.properties
 android/keystore.properties
+android/identity_readme.md
 # Machine-specific SDK path written by Android Studio / Gradle.
 android/local.properties
 

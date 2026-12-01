@@ -21,7 +21,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.example.dailyplanner"
+        applicationId = "com.dailyplanner.app"
         minSdk = 24
         targetSdk = 35
         versionCode = 2
