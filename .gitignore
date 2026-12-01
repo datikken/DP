@@ -20,11 +20,6 @@ Thumbs.db
 *.jks.old-*
 *.keystore
 *.p12
-keystore.properties
-android/keystore.properties
-android/identity_readme.md
-# Machine-specific SDK path written by Android Studio / Gradle.
-android/local.properties
 
 # ---- Node / Electron --------------------------------------------------------
 # Downloaded third-party packages (restored with `npm install`).
