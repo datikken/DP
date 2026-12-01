@@ -2,6 +2,7 @@ package com.example.dailyplanner.data.db
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 
 @Dao
@@ -15,4 +16,15 @@ interface UserDao {
 
     @Insert
     suspend fun insert(user: UserEntity): Long
+
+    // ---- Sync support ----
+
+    @Query("SELECT * FROM users ORDER BY id ASC")
+    suspend fun getAll(): List<UserEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(users: List<UserEntity>)
+
+    @Query("DELETE FROM users")
+    suspend fun deleteAll()
 }

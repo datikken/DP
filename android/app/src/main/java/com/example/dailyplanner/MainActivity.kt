@@ -1,5 +1,6 @@
 package com.example.dailyplanner
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -20,6 +21,21 @@ class MainActivity : ComponentActivity() {
             DailyPlannerTheme {
                 AppRoot(viewModel)
             }
+        }
+        handleYandexRedirect(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleYandexRedirect(intent)
+    }
+
+    /** Forwards the Yandex OAuth redirect (dailyplanner://oauth#...) to the ViewModel. */
+    private fun handleYandexRedirect(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "dailyplanner") {
+            viewModel.onYandexRedirect(data)
         }
     }
 }

@@ -79,6 +79,13 @@ class LinkRepository(
             AuthResult.Success(AuthUser(id = row.id, username = row.username))
         }
 
+    /** Looks up a user by username (used to re-resolve the session after a sync pull). */
+    suspend fun findUserByUsername(username: String): AuthUser? =
+        withContext(Dispatchers.IO) {
+            userDao.findByUsername(username.trim())
+                ?.let { AuthUser(id = it.id, username = it.username) }
+        }
+
     // ---- Link CRUD (all scoped to the owning user) ----
 
     suspend fun listLinks(userId: Long): LinkListResult =

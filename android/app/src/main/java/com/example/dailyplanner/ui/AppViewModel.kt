@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.dailyplanner.data.AuthResult
+import com.example.dailyplanner.data.AuthUser
 import com.example.dailyplanner.data.Link
 import com.example.dailyplanner.data.LinkCreateInput
 import com.example.dailyplanner.data.LinkDeleteResult
@@ -25,6 +26,11 @@ import com.example.dailyplanner.data.NoteUpdateInput
 import com.example.dailyplanner.data.SessionStore
 import com.example.dailyplanner.data.StoredSession
 import com.example.dailyplanner.data.db.AppDatabase
+import com.example.dailyplanner.data.sync.SyncRepository
+import com.example.dailyplanner.data.sync.SyncResult
+import com.example.dailyplanner.data.sync.YandexDiskClient
+import com.example.dailyplanner.data.sync.YandexOAuth
+import com.example.dailyplanner.data.sync.YandexTokenStore
 import com.example.dailyplanner.util.UrlValidation
 import com.example.dailyplanner.util.validateUrl
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,7 +82,15 @@ data class AppUiState(
     val selectedNoteId: Long? = null,
     /** Filters notes by title or content. */
     val noteSearchQuery: String = "",
-    val noteEditor: NoteEditorState? = null
+    val noteEditor: NoteEditorState? = null,
+
+    // Yandex Disk sync
+    val yandexConnected: Boolean = false,
+    val yandexLogin: String? = null,
+    val yandexBusy: Boolean = false,
+    val syncBusy: Boolean = false,
+    val syncMessage: String? = null,
+    val syncMessageIsError: Boolean = false
 ) {
     /** The currently selected link, or null when nothing is selected. */
     val selectedLink: Link?
@@ -154,12 +168,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val sessionStore = SessionStore(app)
     private val repository = LinkRepository(AppDatabase.get(app))
+    private val yandexTokenStore = YandexTokenStore(app)
+    private val yandexDisk = YandexDiskClient()
+    private val syncRepository = SyncRepository(AppDatabase.get(app), yandexTokenStore, yandexDisk)
 
     private val _state = MutableStateFlow(AppUiState())
     val state: StateFlow<AppUiState> = _state.asStateFlow()
 
     init {
         restoreSession()
+        restoreYandex()
     }
 
     // ---- Session ----
@@ -251,6 +269,142 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
+    }
+
+    // ---- Yandex Disk sync ----
+
+    /** Loads any previously stored Yandex token so sync is available on reopen. */
+    private fun restoreYandex() {
+        viewModelScope.launch {
+            val token = yandexTokenStore.token()
+            val login = yandexTokenStore.login()
+            _state.update { it.copy(yandexConnected = token != null, yandexLogin = login) }
+        }
+    }
+
+    /** Opens the Yandex OAuth consent screen in the browser. */
+    fun startYandexLogin() {
+        val intent = Intent(Intent.ACTION_VIEW, YandexOAuth.authorizeUri())
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { getApplication<Application>().startActivity(intent) }
+            .onFailure {
+                _state.update {
+                    it.copy(message = UiMessage("Could not open the Yandex login page.", isError = true))
+                }
+            }
+    }
+
+    /** Called by MainActivity when Yandex redirects back with a token or error. */
+    fun onYandexRedirect(uri: Uri) {
+        if (uri.scheme != "dailyplanner") return
+        val params = parseFragmentParams(uri.fragment)
+        val error = params["error"]
+        if (error != null) {
+            val description = params["error_description"] ?: error
+            _state.update {
+                it.copy(message = UiMessage("Yandex login failed: $description", isError = true))
+            }
+            return
+        }
+        val token = params["access_token"]
+        if (token.isNullOrBlank()) {
+            _state.update {
+                it.copy(message = UiMessage("Yandex login failed: no token returned.", isError = true))
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _state.update { it.copy(yandexBusy = true) }
+            yandexTokenStore.save(token, null)
+            val login = runCatching { yandexDisk.info(token) }.getOrNull()
+            yandexTokenStore.save(token, login)
+            val connected = "Connected to Yandex" + (login?.let { " as $it" } ?: "") + "."
+            _state.update { current ->
+                if (current.session == null) {
+                    current.copy(
+                        yandexBusy = false,
+                        yandexConnected = true,
+                        yandexLogin = login,
+                        authMessage = connected,
+                        authMessageIsError = false
+                    )
+                } else {
+                    current.copy(
+                        yandexBusy = false,
+                        yandexConnected = true,
+                        yandexLogin = login,
+                        message = UiMessage(connected)
+                    )
+                }
+            }
+            pullFromYandex()
+        }
+    }
+
+    /** Removes the stored Yandex token (local data is left untouched). */
+    fun disconnectYandex() {
+        viewModelScope.launch {
+            yandexTokenStore.clear()
+            _state.update { it.copy(yandexConnected = false, yandexLogin = null, syncMessage = null) }
+        }
+    }
+
+    /** Uploads the local database to Yandex Disk. */
+    fun syncPush() {
+        if (_state.value.syncBusy) return
+        _state.update { it.copy(syncBusy = true, syncMessage = null, syncMessageIsError = false) }
+        viewModelScope.launch {
+            when (val res = syncRepository.push()) {
+                is SyncResult.Success ->
+                    _state.update { it.copy(syncBusy = false, syncMessage = res.message, syncMessageIsError = false) }
+                is SyncResult.Failure ->
+                    _state.update { it.copy(syncBusy = false, syncMessage = res.error, syncMessageIsError = true) }
+            }
+        }
+    }
+
+    /** Downloads the snapshot from Yandex Disk and replaces the local database. */
+    fun syncPull() {
+        if (_state.value.syncBusy) return
+        _state.update { it.copy(syncBusy = true, syncMessage = null, syncMessageIsError = false) }
+        viewModelScope.launch { pullFromYandex() }
+    }
+
+    private suspend fun pullFromYandex() {
+        when (val res = syncRepository.pull()) {
+            is SyncResult.Success -> {
+                _state.update { it.copy(syncBusy = false, syncMessage = res.message, syncMessageIsError = false) }
+                val session = _state.value.session
+                if (session != null) {
+                    refreshSessionAfterPull(session.username)
+                }
+            }
+            is SyncResult.Failure ->
+                _state.update { it.copy(syncBusy = false, syncMessage = res.error, syncMessageIsError = true) }
+        }
+    }
+
+    /** Re-resolves the logged-in user by username after a pull (ids may change). */
+    private suspend fun refreshSessionAfterPull(username: String) {
+        val user = repository.findUserByUsername(username)
+        if (user != null) {
+            val stored = StoredSession(user.id, user.username)
+            sessionStore.save(stored)
+            _state.update { it.copy(session = stored) }
+            loadLinks()
+            loadNotes()
+        }
+    }
+
+    /** Splits a `key=value&...` fragment into a decoded map. */
+    private fun parseFragmentParams(fragment: String?): Map<String, String> {
+        if (fragment.isNullOrEmpty()) return emptyMap()
+        return fragment.split("&").mapNotNull { part ->
+            val idx = part.indexOf('=')
+            if (idx < 0) null
+            else Uri.decode(part.substring(0, idx)) to Uri.decode(part.substring(idx + 1))
+        }.toMap()
     }
 
     /** Switches the workspace between Links and Notes. */

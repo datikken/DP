@@ -98,6 +98,9 @@ dependencies {
     // HTTP status checker (OkHttp) - replaces Electron's net module
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
+    // JSON serialization for the Yandex Disk sync snapshot
+    implementation("com.google.code.gson:gson:2.10.1")
+
     // DataStore for remembering the last session (replaces session.json)
     implementation("androidx.datastore:datastore-preferences:1.1.1")
 

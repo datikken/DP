@@ -2,6 +2,7 @@ package com.example.dailyplanner.data.db
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 
@@ -37,6 +38,17 @@ interface LinkDao {
 
     @Insert
     suspend fun insert(link: LinkEntity): Long
+
+    // ---- Sync support ----
+
+    @Query("SELECT * FROM links ORDER BY id ASC")
+    suspend fun getAll(): List<LinkEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(links: List<LinkEntity>)
+
+    @Query("DELETE FROM links")
+    suspend fun deleteAll()
 
     @Query(
         """

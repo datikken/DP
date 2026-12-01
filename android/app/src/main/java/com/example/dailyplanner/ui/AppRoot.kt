@@ -30,12 +30,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.dailyplanner.ui.auth.AuthScreen
 import com.example.dailyplanner.ui.links.LinksScreen
 import com.example.dailyplanner.ui.notes.NotesScreen
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import com.example.dailyplanner.ui.theme.Base600
 import com.example.dailyplanner.ui.theme.Base700
 import com.example.dailyplanner.ui.theme.Base800
 import com.example.dailyplanner.ui.theme.Base900
 import com.example.dailyplanner.ui.theme.Brand
 import com.example.dailyplanner.ui.theme.BrandLight
+import com.example.dailyplanner.ui.theme.GreenLight
+import com.example.dailyplanner.ui.theme.RedLight
+import com.example.dailyplanner.ui.theme.Slate200
 import com.example.dailyplanner.ui.theme.Slate400
+import com.example.dailyplanner.ui.theme.Slate500
 
 /**
  * Root of the app. Routes between the sign-in screen and the links screen based
@@ -70,10 +77,19 @@ fun AppRoot(viewModel: AppViewModel) {
                 message = state.authMessage,
                 messageIsError = state.authMessageIsError,
                 onModeChange = viewModel::setAuthMode,
-                onSubmit = viewModel::submitAuth
+                onSubmit = viewModel::submitAuth,
+                yandexBusy = state.yandexBusy,
+                onYandexLogin = viewModel::startYandexLogin
             )
 
             else -> Column(Modifier.fillMaxSize()) {
+                SyncBar(
+                    state = state,
+                    onConnectYandex = viewModel::startYandexLogin,
+                    onDisconnectYandex = viewModel::disconnectYandex,
+                    onSyncPush = viewModel::syncPush,
+                    onSyncPull = viewModel::syncPull
+                )
                 WorkspaceModeBar(
                     mode = state.workspaceMode,
                     onModeChange = viewModel::setWorkspaceMode
@@ -170,6 +186,82 @@ private fun ModeTab(
                     .background(Brand)
             )
         }
+    }
+}
+
+/** Account + sync controls shown above the workspace in both modes. */
+@Composable
+private fun SyncBar(
+    state: AppUiState,
+    onConnectYandex: () -> Unit,
+    onDisconnectYandex: () -> Unit,
+    onSyncPush: () -> Unit,
+    onSyncPull: () -> Unit
+) {
+    Column(Modifier.fillMaxWidth().background(Base800)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val yandexLabel = if (state.yandexConnected) {
+                "Yandex: ${state.yandexLogin ?: "linked"}"
+            } else {
+                "Yandex: not connected"
+            }
+            Text(
+                text = yandexLabel,
+                fontSize = 12.sp,
+                color = if (state.yandexConnected) BrandLight else Slate400,
+                modifier = Modifier.weight(1f)
+            )
+
+            if (state.yandexConnected) {
+                SyncBarButton("Disconnect", enabled = !state.syncBusy, onClick = onDisconnectYandex)
+            } else {
+                SyncBarButton("Connect", enabled = !state.yandexBusy, onClick = onConnectYandex)
+            }
+            SyncBarButton(
+                "Upload",
+                enabled = state.yandexConnected && !state.syncBusy,
+                onClick = onSyncPush
+            )
+            SyncBarButton(
+                "Download",
+                enabled = state.yandexConnected && !state.syncBusy,
+                onClick = onSyncPull
+            )
+        }
+        if (state.syncMessage != null) {
+            Text(
+                text = state.syncMessage,
+                fontSize = 11.sp,
+                color = if (state.syncMessageIsError) RedLight else GreenLight,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
+            )
+        }
+    }
+    HorizontalDivider(color = Base700)
+}
+
+@Composable
+private fun SyncBarButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (enabled) Base600 else Base700)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (enabled) Slate200 else Slate500
+        )
     }
 }
 

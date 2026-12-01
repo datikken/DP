@@ -67,7 +67,9 @@ fun AuthScreen(
     message: String?,
     messageIsError: Boolean,
     onModeChange: (AuthMode) -> Unit,
-    onSubmit: (username: String, password: String) -> Unit
+    onSubmit: (username: String, password: String) -> Unit,
+    yandexBusy: Boolean = false,
+    onYandexLogin: () -> Unit = {}
 ) {
     var username by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
@@ -210,6 +212,51 @@ fun AuthScreen(
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = androidx.compose.ui.graphics.Color.White
+                    )
+                }
+            }
+
+            // Divider
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Box(Modifier.height(1.dp).weight(1f).background(Base700))
+                Text(
+                    "or",
+                    fontSize = 12.sp,
+                    color = Slate400,
+                    modifier = Modifier.padding(horizontal = 10.dp)
+                )
+                Box(Modifier.height(1.dp).weight(1f).background(Base700))
+            }
+
+            // Yandex login
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Base900)
+                    .border(1.dp, Brand, RoundedCornerShape(8.dp))
+                    .clickable(enabled = !busy && !yandexBusy) { onYandexLogin() },
+                contentAlignment = Alignment.Center
+            ) {
+                if (yandexBusy) {
+                    CircularProgressIndicator(
+                        color = Brand,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(20.dp)
+                    )
+                } else {
+                    Text(
+                        text = "Sign in with Yandex",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Brand
                     )
                 }
             }

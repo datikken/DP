@@ -11,6 +11,10 @@
 Thumbs.db
 *.swp
 .idea/
+# Keep only the shared Android run configuration; the rest of .idea/ stays local.
+!android/.idea/
+android/.idea/*
+!android/.idea/runConfigurations/
 .vscode/
 *.iml
 
