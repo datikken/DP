@@ -80,7 +80,6 @@ import com.example.dailyplanner.ui.theme.Slate500
 fun NotesScreen(
     state: AppUiState,
     onSelect: (Long) -> Unit,
-    onCreate: () -> Unit,
     onUpdateNote: (Long, String, String) -> Unit,
     onDelete: (Note) -> Unit,
     onSearchQueryChange: (String) -> Unit
@@ -96,9 +95,6 @@ fun NotesScreen(
                     state = state,
                     modifier = Modifier.width(320.dp).fillMaxHeight(),
                     onSelect = onSelect,
-                    onCreate = {
-                        onCreate()
-                    },
                     onSearchQueryChange = onSearchQueryChange
                 )
                 VerticalDivider(color = Base700)
@@ -117,10 +113,6 @@ fun NotesScreen(
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         onSelect = { noteId ->
                             onSelect(noteId)
-                            showSearchList = false
-                        },
-                        onCreate = {
-                            onCreate()
                             showSearchList = false
                         },
                         onSearchQueryChange = onSearchQueryChange
@@ -159,32 +151,9 @@ private fun NoteList(
     state: AppUiState,
     modifier: Modifier = Modifier,
     onSelect: (Long) -> Unit,
-    onCreate: () -> Unit,
     onSearchQueryChange: (String) -> Unit
 ) {
     Column(modifier.background(Base800)) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 32.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Notes", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Slate200)
-            Button(
-                onClick = onCreate,
-                colors = ButtonDefaults.buttonColors(containerColor = Brand),
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                    horizontal = 12.dp,
-                    vertical = 6.dp
-                )
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("New", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
-        HorizontalDivider(color = Base700)
-
         if (state.notes.isNotEmpty()) {
             NoteSearchField(query = state.noteSearchQuery, onQueryChange = onSearchQueryChange)
             HorizontalDivider(color = Base700)

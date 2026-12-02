@@ -15,14 +15,26 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -30,11 +42,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.dailyplanner.ui.auth.AuthScreen
 import com.example.dailyplanner.ui.links.LinksScreen
 import com.example.dailyplanner.ui.notes.NotesScreen
+import com.example.dailyplanner.ui.settings.SettingsScreen
+import com.example.dailyplanner.ui.theme.Base600
 import com.example.dailyplanner.ui.theme.Base700
 import com.example.dailyplanner.ui.theme.Base800
 import com.example.dailyplanner.ui.theme.Base900
 import com.example.dailyplanner.ui.theme.Brand
 import com.example.dailyplanner.ui.theme.BrandLight
+import com.example.dailyplanner.ui.theme.Slate300
 import com.example.dailyplanner.ui.theme.Slate400
 
 /**
@@ -74,10 +89,14 @@ fun AppRoot(viewModel: AppViewModel) {
             )
 
             else -> Column(Modifier.fillMaxSize()) {
-                WorkspaceModeBar(
-                    mode = state.workspaceMode,
-                    onModeChange = viewModel::setWorkspaceMode
+                AppTopBar(
+                    workspaceMode = state.workspaceMode,
+                    refreshingAll = state.refreshingAll,
+                    onCreateLink = viewModel::openCreate,
+                    onCreateNote = viewModel::createNewNote,
+                    onRefreshAll = viewModel::refreshAll
                 )
+                HorizontalDivider(color = Base700)
                 Box(Modifier.weight(1f)) {
                     when (state.workspaceMode) {
                         WorkspaceMode.LINKS -> LinksScreen(
@@ -102,47 +121,171 @@ fun AppRoot(viewModel: AppViewModel) {
                         WorkspaceMode.NOTES -> NotesScreen(
                             state = state,
                             onSelect = viewModel::selectNote,
-                            onCreate = viewModel::createNewNote,
                             onUpdateNote = viewModel::updateNote,
                             onDelete = viewModel::deleteNote,
                             onSearchQueryChange = viewModel::setNoteSearchQuery
                         )
+
+                        WorkspaceMode.SETTINGS -> SettingsScreen(
+                            state = state,
+                            onExport = viewModel::exportDatabase,
+                            onImport = viewModel::importDatabase,
+                            onDismissMessage = viewModel::dismissMessage
+                        )
                     }
+                }
+                WorkspaceModeBar(
+                    mode = state.workspaceMode,
+                    onModeChange = viewModel::setWorkspaceMode,
+                    modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                )
+            }
+        }
+    }
+}
+
+/** Global top bar showing "DailyPlanner" and contextual action buttons on every screen. */
+@Composable
+private fun AppTopBar(
+    workspaceMode: WorkspaceMode,
+    refreshingAll: Boolean,
+    onCreateLink: () -> Unit,
+    onCreateNote: () -> Unit,
+    onRefreshAll: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Base800)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = "DailyPlanner",
+            fontSize = 20.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = BrandLight
+        )
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            when (workspaceMode) {
+                WorkspaceMode.LINKS -> {
+                    // Re-check all
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Base600)
+                            .clickable(enabled = !refreshingAll, onClick = onRefreshAll),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (refreshingAll) {
+                            CircularProgressIndicator(
+                                color = Brand,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Re-check all links",
+                                tint = Slate300,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    // New link (+)
+                    Box(
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Brand)
+                            .clickable(onClick = onCreateLink),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = "New",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                WorkspaceMode.NOTES -> {
+                    // New note (+)
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Brand)
+                            .clickable(onClick = onCreateNote),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = "New",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                WorkspaceMode.SETTINGS -> {
+                    // No actions needed on Settings top bar
                 }
             }
         }
     }
 }
 
-/** The Links / Notes switcher shown above the workspace. */
+/** The Links / Notes / Settings icon bar shown at the bottom of the workspace. */
 @Composable
-private fun WorkspaceModeBar(mode: WorkspaceMode, onModeChange: (WorkspaceMode) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Base800),
-        horizontalArrangement = Arrangement.Center
-    ) {
-        // Filled style marks the active mode; the other stays muted.
-        ModeTab(
-            label = "Links",
-            selected = mode == WorkspaceMode.LINKS,
-            modifier = Modifier.weight(1f),
-            onClick = { onModeChange(WorkspaceMode.LINKS) }
-        )
-        ModeTab(
-            label = "Notes",
-            selected = mode == WorkspaceMode.NOTES,
-            modifier = Modifier.weight(1f),
-            onClick = { onModeChange(WorkspaceMode.NOTES) }
-        )
+private fun WorkspaceModeBar(
+    mode: WorkspaceMode,
+    onModeChange: (WorkspaceMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        HorizontalDivider(color = Base700)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Base800),
+            horizontalArrangement = Arrangement.Center
+        ) {
+            IconTab(
+                imageVector = Icons.Default.AttachFile,
+                contentDescription = "Links",
+                selected = mode == WorkspaceMode.LINKS,
+                modifier = Modifier.weight(1f),
+                onClick = { onModeChange(WorkspaceMode.LINKS) }
+            )
+            IconTab(
+                imageVector = Icons.Default.Description,
+                contentDescription = "Notes",
+                selected = mode == WorkspaceMode.NOTES,
+                modifier = Modifier.weight(1f),
+                onClick = { onModeChange(WorkspaceMode.NOTES) }
+            )
+            IconTab(
+                imageVector = Icons.Default.Settings,
+                contentDescription = "Settings",
+                selected = mode == WorkspaceMode.SETTINGS,
+                modifier = Modifier.weight(1f),
+                onClick = { onModeChange(WorkspaceMode.SETTINGS) }
+            )
+        }
     }
-    HorizontalDivider(color = Base700)
 }
 
 @Composable
-private fun ModeTab(
-    label: String,
+private fun IconTab(
+    imageVector: ImageVector,
+    contentDescription: String,
     selected: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
@@ -154,12 +297,11 @@ private fun ModeTab(
             .height(48.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = label,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (selected) BrandLight else Slate400,
-            modifier = Modifier.padding(vertical = 12.dp)
+        Icon(
+            imageVector = imageVector,
+            contentDescription = contentDescription,
+            tint = if (selected) BrandLight else Slate400,
+            modifier = Modifier.size(24.dp)
         )
         if (selected) {
             Box(
@@ -172,5 +314,3 @@ private fun ModeTab(
         }
     }
 }
-
-

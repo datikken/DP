@@ -78,29 +78,22 @@ fun SidebarHeader(
                 }
             }
 
-            // New link
+            // New link (+)
             Box(
                 modifier = Modifier
                     .padding(start = 8.dp)
+                    .size(34.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Brand)
-                    .clickable(onClick = onCreate)
-                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                    .clickable(onClick = onCreate),
+                contentAlignment = Alignment.Center
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "New",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = "New",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }

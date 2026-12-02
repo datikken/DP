@@ -112,9 +112,7 @@ fun LinksScreen(
                     state = state,
                     modifier = Modifier.width(320.dp).fillMaxHeight(),
                     onSelect = onSelect,
-                    onCreate = onCreate,
                     onCheck = onCheck,
-                    onRefreshAll = onRefreshAll,
                     onTogglePin = onTogglePin,
                     onReorder = onReorder,
                     onSearchQueryChange = onSearchQueryChange
@@ -141,9 +139,7 @@ fun LinksScreen(
                             onSelect(linkId)
                             showSearchList = false
                         },
-                        onCreate = onCreate,
                         onCheck = onCheck,
-                        onRefreshAll = onRefreshAll,
                         onTogglePin = onTogglePin,
                         onReorder = onReorder,
                         onSearchQueryChange = onSearchQueryChange
@@ -218,21 +214,12 @@ private fun Sidebar(
     state: AppUiState,
     modifier: Modifier = Modifier,
     onSelect: (Long) -> Unit,
-    onCreate: () -> Unit,
     onCheck: (Long) -> Unit,
-    onRefreshAll: () -> Unit,
     onTogglePin: (Link) -> Unit,
     onReorder: (List<Long>) -> Unit,
     onSearchQueryChange: (String) -> Unit
 ) {
     Column(modifier.background(Base800)) {
-        SidebarHeader(
-            refreshingAll = state.refreshingAll,
-            onCreate = onCreate,
-            onRefreshAll = onRefreshAll
-        )
-        HorizontalDivider(color = Base700)
-
         if (state.links.isNotEmpty()) {
             // Search box: filters the list by link name or URL.
             SearchField(
@@ -361,4 +348,3 @@ private fun SearchListToggleBar(
         }
     }
 }
-

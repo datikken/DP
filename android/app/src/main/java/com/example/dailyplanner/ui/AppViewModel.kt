@@ -25,7 +25,12 @@ import com.example.dailyplanner.data.NoteUpdateInput
 import com.example.dailyplanner.data.SessionStore
 import com.example.dailyplanner.data.StoredSession
 import com.example.dailyplanner.data.db.AppDatabase
+import com.example.dailyplanner.data.db.DatabaseSqlHelper
 import com.example.dailyplanner.util.UrlValidation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.BufferedReader
+import java.io.InputStreamReader
 import com.example.dailyplanner.util.validateUrl
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,8 +40,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-/** The two CRUD modes the workspace can show. */
-enum class WorkspaceMode { LINKS, NOTES }
+/** The CRUD modes the workspace can show. */
+enum class WorkspaceMode { LINKS, NOTES, SETTINGS }
 
 /** A transient feedback message shown in the UI. */
 data class UiMessage(val text: String, val isError: Boolean = false)
@@ -737,6 +742,50 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 is NoteDeleteResult.Failure ->
                     _state.update { it.copy(message = UiMessage(res.error, isError = true)) }
+            }
+        }
+    }
+
+    fun exportDatabase(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val db = AppDatabase.get(context)
+                val sql = withContext(Dispatchers.IO) {
+                    DatabaseSqlHelper.exportSql(db)
+                }
+                context.contentResolver.openOutputStream(uri)?.use { outputStream ->
+                    outputStream.write(sql.toByteArray(Charsets.UTF_8))
+                }
+                _state.update { it.copy(message = UiMessage("Database exported successfully")) }
+            } catch (e: Exception) {
+                _state.update { it.copy(message = UiMessage("Export failed: ${e.localizedMessage}", isError = true)) }
+            }
+        }
+    }
+
+    fun importDatabase(context: Context, uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val sqlContent = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { inputStream ->
+                        BufferedReader(InputStreamReader(inputStream, Charsets.UTF_8)).readText()
+                    } ?: throw Exception("Could not open file input stream")
+                }
+                val db = AppDatabase.get(context)
+                val result = withContext(Dispatchers.IO) {
+                    DatabaseSqlHelper.importSql(db, sqlContent)
+                }
+                if (result.isSuccess) {
+                    restoreSession()
+                    loadLinks()
+                    loadNotes()
+                    _state.update { it.copy(message = UiMessage("Database imported successfully")) }
+                } else {
+                    val err = result.exceptionOrNull()?.localizedMessage ?: "Unknown error"
+                    _state.update { it.copy(message = UiMessage("Import failed: $err", isError = true)) }
+                }
+            } catch (e: Exception) {
+                _state.update { it.copy(message = UiMessage("Import failed: ${e.localizedMessage}", isError = true)) }
             }
         }
     }
