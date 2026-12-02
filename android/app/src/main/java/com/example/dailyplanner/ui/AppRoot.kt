@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -30,6 +31,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,8 +43,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.dailyplanner.data.Note
 import com.example.dailyplanner.ui.auth.AuthScreen
 import com.example.dailyplanner.ui.links.LinksScreen
+import com.example.dailyplanner.ui.notes.ConfirmDeleteNoteDialog
 import com.example.dailyplanner.ui.notes.NotesScreen
 import com.example.dailyplanner.ui.settings.SettingsScreen
 import com.example.dailyplanner.ui.theme.Base600
@@ -49,6 +55,7 @@ import com.example.dailyplanner.ui.theme.Base800
 import com.example.dailyplanner.ui.theme.Base900
 import com.example.dailyplanner.ui.theme.Brand
 import com.example.dailyplanner.ui.theme.BrandLight
+import com.example.dailyplanner.ui.theme.RedError
 import com.example.dailyplanner.ui.theme.Slate300
 import com.example.dailyplanner.ui.theme.Slate400
 
@@ -59,6 +66,7 @@ import com.example.dailyplanner.ui.theme.Slate400
 @Composable
 fun AppRoot(viewModel: AppViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    var pendingDeleteNote by remember { mutableStateOf<Note?>(null) }
 
     // The activity draws edge-to-edge, so content would otherwise run under the
     // status bar (top) and side system bars. Pad only the TOP and HORIZONTAL
@@ -90,11 +98,12 @@ fun AppRoot(viewModel: AppViewModel) {
 
             else -> Column(Modifier.fillMaxSize()) {
                 AppTopBar(
-                    workspaceMode = state.workspaceMode,
+                    state = state,
                     refreshingAll = state.refreshingAll,
                     onCreateLink = viewModel::openCreate,
                     onCreateNote = viewModel::createNewNote,
-                    onRefreshAll = viewModel::refreshAll
+                    onRefreshAll = viewModel::refreshAll,
+                    onDeleteNote = { pendingDeleteNote = it }
                 )
                 HorizontalDivider(color = Base700)
                 Box(Modifier.weight(1f)) {
@@ -141,18 +150,31 @@ fun AppRoot(viewModel: AppViewModel) {
                 )
             }
         }
+
+        pendingDeleteNote?.let { note ->
+            ConfirmDeleteNoteDialog(
+                note = note,
+                onConfirm = {
+                    viewModel.deleteNote(note)
+                    pendingDeleteNote = null
+                },
+                onDismiss = { pendingDeleteNote = null }
+            )
+        }
     }
 }
 
 /** Global top bar showing "DailyPlanner" and contextual action buttons on every screen. */
 @Composable
 private fun AppTopBar(
-    workspaceMode: WorkspaceMode,
+    state: AppUiState,
     refreshingAll: Boolean,
     onCreateLink: () -> Unit,
     onCreateNote: () -> Unit,
-    onRefreshAll: () -> Unit
+    onRefreshAll: () -> Unit,
+    onDeleteNote: (Note) -> Unit
 ) {
+    val workspaceMode = state.workspaceMode
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -231,6 +253,28 @@ private fun AppTopBar(
                             tint = Color.White,
                             modifier = Modifier.size(18.dp)
                         )
+                    }
+
+                    // Red delete button (only when a note is selected)
+                    if (state.selectedNote != null) {
+                        Box(
+                            modifier = Modifier
+                                .padding(start = 8.dp)
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(RedError.copy(alpha = 0.2f))
+                                .clickable {
+                                    state.selectedNote?.let(onDeleteNote)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = "Delete note",
+                                tint = RedError,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
 
