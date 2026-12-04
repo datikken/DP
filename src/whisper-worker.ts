@@ -40,10 +40,14 @@ async function transcribe(): Promise<void> {
     if (!transcript) {
       throw new Error('No speech was recognized. Try speaking more clearly or closer to the microphone.');
     }
+    if (!/[\p{L}\p{N}]/u.test(transcript)) {
+      throw new Error('Only punctuation was recognized. Check that the microphone is picking up your voice and try again.');
+    }
   } finally {
     if (initialized) whisper.free();
   }
 
+  console.log(transcript);
   workerPort.postMessage({ ok: true, text: transcript });
   workerPort.close();
 }

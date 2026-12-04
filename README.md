@@ -153,13 +153,13 @@ npm run dev        # = npm run build && electron .
 | `build:renderer` | esbuild | `dist/renderer/*.js` (browser/IIFE) |
 | `build:css` | Tailwind | `dist/renderer/styles.css` (minified) |
 | `copy:html` | node | copies `src/renderer/*.html` → `dist/renderer/` |
-| `download:whisper-model` | Node.js | Downloads the ~75 MB local model for release packages |
+| `download:vosk-models` | Node.js | Prepares the small English and Russian offline models for release packages |
 
 The `icon` script (`node scripts/make-icon.js`) generates `build/icon.ico` + `build/icon.png` in code — no binary assets are committed.
 
 In the desktop app, the gear beside **Log out** opens **Database settings**. Export saves all accounts, links, and notes to a SQL backup; importing one replaces the current database and may require you to sign in again.
 
-Voice input is available from the microphone icon shown in focused text fields. Release packages include the Whisper.cpp speech model (~75 MB), so it is available as soon as installation finishes and does not need a first-use download. Audio recordings are processed on-device and are not uploaded. For direct `electron-builder` commands, run `npm run download:whisper-model` before packaging.
+Voice input is available from the microphone icon shown in focused text fields. Choose English or Russian using the language control beside the microphone. Release packages include both small Vosk models, so no first-use model download is needed. Recognition runs on-device; recordings are not uploaded. The small models favor speed over accuracy. For direct `electron-builder` commands, run `npm run download:vosk-models` before packaging.
 
 ---
 

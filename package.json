@@ -7,19 +7,19 @@
   "license": "MIT",
   "scripts": {
     "build:renderer": "esbuild src/renderer/auth.ts src/renderer/app.ts --bundle --outdir=dist/renderer --platform=browser --format=iife",
-    "build:main": "esbuild src/main.ts src/preload.ts src/whisper-worker.ts --bundle --outdir=dist --platform=node --format=cjs --external:electron --external:node-sqlite3-wasm --external:whisper.cpp",
+    "build:main": "esbuild src/main.ts src/preload.ts --bundle --outdir=dist --platform=node --format=cjs --external:electron --external:node-sqlite3-wasm",
     "build:css": "tailwindcss -i ./src/styles/tailwind.css -o ./dist/renderer/styles.css --minify",
     "copy:html": "node scripts/copy-html.js",
     "build": "npm run build:main && npm run build:renderer && npm run build:css && npm run copy:html",
-    "download:whisper-model": "node scripts/download-whisper-model.js",
+    "download:vosk-models": "node scripts/download-vosk-models.js",
     "start": "npm run build && electron .",
     "dev": "npm run build && electron .",
     "icon": "node scripts/make-icon.js",
     "icon:android": "node scripts/make-android-icons.js",
-    "pack:win": "npm run icon && npm run download:whisper-model && npm run build && electron-builder --win --x64 --dir --config electron-builder.config.js",
-    "dist:win": "npm run icon && npm run download:whisper-model && npm run build && electron-builder --win --x64 --config electron-builder.config.js",
-    "pack:linux": "npm run icon && npm run download:whisper-model && npm run build && electron-builder --linux --x64 --dir --config electron-builder.config.js",
-    "dist:linux": "npm run icon && npm run download:whisper-model && npm run build && electron-builder --linux --x64 --config electron-builder.config.js"
+    "pack:win": "npm run icon && npm run download:vosk-models && npm run build && electron-builder --win --x64 --dir --config electron-builder.config.js",
+    "dist:win": "npm run icon && npm run download:vosk-models && npm run build && electron-builder --win --x64 --config electron-builder.config.js",
+    "pack:linux": "npm run icon && npm run download:vosk-models && npm run build && electron-builder --linux --x64 --dir --config electron-builder.config.js",
+    "dist:linux": "npm run icon && npm run download:vosk-models && npm run build && electron-builder --linux --x64 --config electron-builder.config.js"
   },
   "devDependencies": {
     "electron": "^34.0.0",
@@ -30,7 +30,9 @@
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
+    "fflate": "^0.8.2",
     "node-sqlite3-wasm": "^0.8.61",
-    "whisper.cpp": "1.0.3"
+    "tar-stream": "^3.1.7",
+    "vosk-browser": "0.0.8"
   }
 }

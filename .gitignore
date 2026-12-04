@@ -33,6 +33,7 @@ build/icon.ico
 build/icon.png
 build/icon-preview.png
 build/whisper-model/
+build/vosk-models/
 
 # electron-builder output: installers + unpacked Electron runtime.
 release/

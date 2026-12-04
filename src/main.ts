@@ -1,9 +1,7 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell, Tray } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
-import { Readable, Transform } from 'stream';
-import { pipeline } from 'stream/promises';
-import { Worker } from 'worker_threads';
+import { downloadVoskModelArchive } from '../scripts/vosk-models';
 import {
   initDatabase,
   clearStaleLock,
@@ -39,18 +37,20 @@ import type {
   NoteCreateInput,
   NoteUpdateInput,
   VoiceModelProgress,
+  VoiceLanguage,
   VoiceModelResult,
-  VoiceTranscriptionResult,
 } from './types';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
-const WHISPER_MODEL_URL =
-  'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin';
-const MIN_WHISPER_MODEL_BYTES = 50_000_000;
-const MAX_WHISPER_MODEL_BYTES = 200_000_000;
-const MAX_VOICE_SAMPLES = 16_000 * 120;
-let whisperModelDownload: Promise<string> | null = null;
+const voskModelDownloads = new Map<VoiceLanguage, Promise<string>>();
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'voice-model',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+  },
+]);
 
 /**
  * Set once the user asks to quit (tray menu "Quit" / macOS Cmd+Q). Closing the
@@ -161,165 +161,78 @@ function sendToRenderer(channel: string, ...args: unknown[]): void {
   }
 }
 
-function getWhisperModelPath(): string {
+function isVoiceLanguage(value: unknown): value is VoiceLanguage {
+  return value === 'en' || value === 'ru';
+}
+
+function getVoskModelArchivePath(language: VoiceLanguage): string {
   if (app.isPackaged) {
-    return path.join(process.resourcesPath, 'whisper-model', 'ggml-tiny.bin');
+    return path.join(process.resourcesPath, 'vosk-models', `${language}.tar.gz`);
   }
-  return path.join(app.getPath('userData'), 'speech-models', 'ggml-tiny.bin');
+  return path.join(__dirname, '..', 'build', 'vosk-models', `${language}.tar.gz`);
 }
 
-async function downloadWhisperModel(): Promise<string> {
-  const modelPath = getWhisperModelPath();
-  const modelDirectory = path.dirname(modelPath);
-  const temporaryPath = `${modelPath}.${process.pid}.part`;
-  fs.mkdirSync(modelDirectory, { recursive: true });
-
-  if (fs.existsSync(modelPath)) {
-    if (fs.statSync(modelPath).size >= MIN_WHISPER_MODEL_BYTES) return modelPath;
-    fs.rmSync(modelPath, { force: true });
-  }
-  if (fs.existsSync(temporaryPath)) fs.rmSync(temporaryPath, { force: true });
-
-  try {
-    const response = await fetch(WHISPER_MODEL_URL, {
-      signal: AbortSignal.timeout(10 * 60 * 1000),
-    });
-    if (!response.ok || !response.body) {
-      throw new Error(`Could not download the Whisper model (HTTP ${response.status}).`);
-    }
-
-    const contentLength = Number(response.headers.get('content-length'));
-    const total =
-      Number.isFinite(contentLength) && contentLength > 0 ? contentLength : null;
-    let received = 0;
-    let lastProgressUpdate = 0;
-    const progressStream = new Transform({
-      transform(chunk: Buffer, _encoding, callback) {
-        received += chunk.length;
-        if (received > MAX_WHISPER_MODEL_BYTES) {
-          callback(new Error('The downloaded Whisper model is unexpectedly large.'));
-          return;
-        }
-        if (received - lastProgressUpdate >= 1_000_000 || received === total) {
-          lastProgressUpdate = received;
-          const progress: VoiceModelProgress = { received, total };
-          sendToRenderer('voice:model-download-progress', progress);
-        }
-        callback(null, chunk);
-      },
-    });
-
-    const responseReader = response.body.getReader();
-    const responseStream = Readable.from(
-      (async function* (): AsyncGenerator<Buffer> {
-        try {
-          while (true) {
-            const { done, value } = await responseReader.read();
-            if (done) return;
-            yield Buffer.from(value);
-          }
-        } finally {
-          responseReader.releaseLock();
-        }
-      })()
-    );
-    await pipeline(responseStream, progressStream, fs.createWriteStream(temporaryPath));
-    if (received < MIN_WHISPER_MODEL_BYTES) {
-      throw new Error(
-        'The downloaded Whisper model is incomplete. Check your internet connection and try again.'
-      );
-    }
-    fs.renameSync(temporaryPath, modelPath);
-    return modelPath;
-  } catch (err) {
-    if (fs.existsSync(temporaryPath)) fs.rmSync(temporaryPath, { force: true });
-    throw err;
-  }
-}
-
-function ensureWhisperModel(): Promise<string> {
+function ensureVoskModelArchive(language: VoiceLanguage): Promise<string> {
+  const archivePath = getVoskModelArchivePath(language);
   if (app.isPackaged) {
-    const modelPath = getWhisperModelPath();
-    if (
-      !fs.existsSync(modelPath) ||
-      fs.statSync(modelPath).size < MIN_WHISPER_MODEL_BYTES
-    ) {
-      return Promise.reject(
-        new Error('The bundled Whisper model is missing. Reinstall DailyPlanner to restore it.')
-      );
+    if (!fs.existsSync(archivePath) || fs.statSync(archivePath).size < 10_000_000) {
+      return Promise.reject(new Error('The bundled Vosk model is missing. Reinstall DailyPlanner to restore it.'));
     }
-    return Promise.resolve(modelPath);
+    return Promise.resolve(archivePath);
   }
-  if (!whisperModelDownload) {
-    whisperModelDownload = downloadWhisperModel().finally(() => {
-      whisperModelDownload = null;
+  let download = voskModelDownloads.get(language);
+  if (!download) {
+    download = downloadVoskModelArchive(language, archivePath, (received, total) => {
+      const progress: VoiceModelProgress = { language, received, total };
+      sendToRenderer('voice:model-download-progress', progress);
+    }).finally(() => {
+      voskModelDownloads.delete(language);
     });
+    voskModelDownloads.set(language, download);
   }
-  return whisperModelDownload;
+  return download;
 }
 
-function transcribeWithWhisper(samples: Float32Array): Promise<VoiceTranscriptionResult> {
-  return new Promise((resolve) => {
-    const worker = new Worker(path.join(__dirname, 'whisper-worker.js'), {
-      workerData: { modelPath: getWhisperModelPath(), samples },
-    });
-    let settled = false;
-    const finish = (result: VoiceTranscriptionResult): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeout);
-      resolve(result);
-    };
-    const timeout = setTimeout(() => {
-      void worker.terminate().then(
-        () =>
-          finish({
-            ok: false,
-            error: 'Whisper transcription timed out. Try a shorter recording.',
-          }),
-        (err: unknown) => {
-          console.error('Could not stop the timed-out Whisper worker:', err);
-          finish({ ok: false, error: 'Whisper transcription timed out.' });
-        }
-      );
-    }, 180_000);
+function configureVoiceModelProtocol(): void {
+  protocol.handle('voice-model', async (request) => {
+    const language = new URL(request.url).hostname;
+    if (!isVoiceLanguage(language)) return new Response('Not found.', { status: 404 });
 
-    worker.once('message', (result: VoiceTranscriptionResult) => finish(result));
-    worker.once('error', (err) => {
-      console.error('Whisper worker failed:', err);
-      finish({
-        ok: false,
-        error: err.message || 'Whisper transcription failed.',
+    try {
+      const archivePath = await ensureVoskModelArchive(language);
+      const modelArchive = await fs.promises.readFile(archivePath);
+      return new Response(modelArchive, {
+        headers: {
+          'Access-Control-Allow-Origin': '*',
+          'Content-Type': 'application/gzip',
+        },
       });
-    });
-    worker.once('exit', (code) => {
-      if (!settled) {
-        finish({
-          ok: false,
-          error: code === 0 ? 'Whisper returned no transcription.' : `Whisper worker exited (${code}).`,
-        });
-      }
-    });
+    } catch (err) {
+      console.error(`Could not serve the ${language} Vosk model:`, err);
+      return new Response('Vosk model unavailable.', { status: 500 });
+    }
   });
 }
 
 function configureMicrophonePermission(): void {
   session.defaultSession.setPermissionCheckHandler(
-    (webContents, permission, requestingOrigin) =>
-      permission === 'media' &&
-      webContents !== null &&
-      webContents.getURL().startsWith('file://') &&
-      requestingOrigin.startsWith('file://')
+    (webContents, permission, _requestingOrigin, details) => {
+      return (
+        permission === 'media' &&
+        webContents !== null &&
+        webContents === mainWindow?.webContents &&
+        details.mediaType === 'audio'
+      );
+    }
   );
   session.defaultSession.setPermissionRequestHandler(
     (webContents, permission, callback, details) => {
-      const localAppPage = webContents.getURL().startsWith('file://');
       const audioOnly =
         permission === 'media' &&
         'mediaTypes' in details &&
         details.mediaTypes?.includes('audio') === true &&
         !details.mediaTypes.includes('video');
-      callback(localAppPage && audioOnly);
+      callback(webContents === mainWindow?.webContents && audioOnly);
     }
   );
 }
@@ -435,38 +348,21 @@ ipcMain.handle('auth:session', () => {
   return { id: currentUserId, username: currentUsername };
 });
 
-ipcMain.handle('voice:prepare-model', async (): Promise<VoiceModelResult> => {
-  try {
-    await ensureWhisperModel();
-    return { ok: true };
-  } catch (err) {
-    console.error('Failed to prepare the local Whisper model:', err);
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : 'Could not download the local Whisper model.',
-    };
-  }
-});
-
 ipcMain.handle(
-  'voice:transcribe',
-  async (_event, { samples }: { samples: Float32Array }): Promise<VoiceTranscriptionResult> => {
-    if (!(samples instanceof Float32Array) || samples.length === 0) {
-      return { ok: false, error: 'The recording contains no usable audio.' };
+  'voice:prepare-model',
+  async (_event, { language }: { language: unknown }): Promise<VoiceModelResult> => {
+    if (!isVoiceLanguage(language)) {
+      return { ok: false, error: 'Choose English or Russian for voice input.' };
     }
-    if (samples.length > MAX_VOICE_SAMPLES) {
-      return { ok: false, error: 'Recordings are limited to two minutes.' };
-    }
-    if (!fs.existsSync(getWhisperModelPath())) {
-      return { ok: false, error: 'The local Whisper model is not ready. Try voice input again.' };
-    }
+
     try {
-      return await transcribeWithWhisper(samples);
+      await ensureVoskModelArchive(language);
+      return { ok: true };
     } catch (err) {
-      console.error('Could not start local Whisper transcription:', err);
+      console.error(`Failed to prepare the ${language} Vosk model:`, err);
       return {
         ok: false,
-        error: err instanceof Error ? err.message : 'Whisper transcription failed.',
+        error: err instanceof Error ? err.message : 'Could not prepare the Vosk model.',
       };
     }
   }
@@ -729,6 +625,7 @@ if (!hasSingleInstanceLock) {
   });
 
   app.whenReady().then(() => {
+    configureVoiceModelProtocol();
     configureMicrophonePermission();
 
     let database: ReturnType<typeof initDatabase>;

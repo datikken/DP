@@ -14,9 +14,9 @@ import type {
   NoteResult,
   NoteUpdateInput,
   OpenExternalResult,
+  VoiceLanguage,
   VoiceModelProgress,
   VoiceModelResult,
-  VoiceTranscriptionResult,
 } from './types';
 
 const authApi = {
@@ -75,9 +75,8 @@ const settingsApi = {
 };
 
 const voiceApi = {
-  prepareModel: (): Promise<VoiceModelResult> => ipcRenderer.invoke('voice:prepare-model'),
-  transcribe: (samples: Float32Array): Promise<VoiceTranscriptionResult> =>
-    ipcRenderer.invoke('voice:transcribe', { samples }),
+  prepareModel: (language: VoiceLanguage): Promise<VoiceModelResult> =>
+    ipcRenderer.invoke('voice:prepare-model', { language }),
   onModelDownloadProgress: (callback: (progress: VoiceModelProgress) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, progress: VoiceModelProgress): void =>
       callback(progress);

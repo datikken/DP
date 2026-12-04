@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'"
+      content="default-src 'self'; connect-src 'self' voice-model:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-eval'; worker-src 'self' blob:"
     />
     <title>DailyPlanner</title>
     <link rel="stylesheet" href="styles.css" />
@@ -360,9 +360,10 @@
               </p>
               <h3 class="mt-8 text-base font-semibold text-slate-100">Voice input</h3>
               <p class="mt-2 text-sm text-slate-400">
-                Focus a text field and click its microphone icon to dictate. Click again to stop.
-                Speech is transcribed locally with Whisper.cpp. The speech model is included with
-                the app installation; recordings are not uploaded.
+                Choose EN or RU beside the microphone, focus a text field, then click the
+                microphone to dictate. Click again to stop; the live waveform shows input
+                loudness. Speech is transcribed locally with Vosk. The small offline models favor
+                speed over accuracy; recordings are not uploaded.
               </p>
             </div>
           </section>

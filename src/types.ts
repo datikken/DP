@@ -76,7 +76,10 @@ export type DatabaseBackupResult =
   | { ok: false; cancelled: true }
   | { ok: false; error: string };
 
+export type VoiceLanguage = 'en' | 'ru';
+
 export interface VoiceModelProgress {
+  language: VoiceLanguage;
   received: number;
   total: number | null;
 }
