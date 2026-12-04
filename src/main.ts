@@ -1,8 +1,12 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell, Tray } from 'electron';
+import * as fs from 'fs';
 import * as path from 'path';
 import {
   initDatabase,
   clearStaleLock,
+  exportDatabaseSql,
+  findUserByUsername,
+  importDatabaseSql,
   registerUser,
   loginUser,
   listLinks,
@@ -254,6 +258,65 @@ ipcMain.handle('auth:current', () => currentUserId);
 ipcMain.handle('auth:session', () => {
   if (currentUserId === null || currentUsername === null) return null;
   return { id: currentUserId, username: currentUsername };
+});
+
+ipcMain.handle('settings:exportSql', async () => {
+  if (currentUserId === null) {
+    return { ok: false, error: 'Not authenticated.' };
+  }
+
+  const { canceled, filePath } = await dialog.showSaveDialog({
+    title: 'Export SQL Backup',
+    defaultPath: 'dailyplanner_backup.sql',
+    filters: [{ name: 'SQL Backup', extensions: ['sql'] }],
+  });
+  if (canceled || !filePath) return { ok: false, cancelled: true };
+
+  try {
+    fs.writeFileSync(filePath, exportDatabaseSql(), 'utf8');
+    return { ok: true };
+  } catch (err) {
+    console.error('Failed to export the database backup:', err);
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Could not export the database backup.',
+    };
+  }
+});
+
+ipcMain.handle('settings:importSql', async () => {
+  if (currentUserId === null) {
+    return { ok: false, error: 'Not authenticated.' };
+  }
+
+  const { canceled, filePaths } = await dialog.showOpenDialog({
+    title: 'Import SQL Backup',
+    properties: ['openFile'],
+    filters: [{ name: 'SQL Backup', extensions: ['sql'] }],
+  });
+  const filePath = filePaths[0];
+  if (canceled || !filePath) return { ok: false, cancelled: true };
+
+  try {
+    importDatabaseSql(fs.readFileSync(filePath, 'utf8'));
+
+    const restoredUser = currentUsername ? findUserByUsername(currentUsername) : null;
+    if (restoredUser) {
+      setCurrentUser(restoredUser);
+      saveSession({ userId: restoredUser.id, username: restoredUser.username });
+      return { ok: true, requiresLogin: false };
+    }
+
+    setCurrentUser(null);
+    clearSession();
+    return { ok: true, requiresLogin: true };
+  } catch (err) {
+    console.error('Failed to import the database backup:', err);
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Could not import the database backup.',
+    };
+  }
 });
 
 // ---- IPC handlers for link CRUD ----

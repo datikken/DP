@@ -71,6 +71,11 @@ export type OpenExternalResult =
   | { ok: true }
   | { ok: false; error: string };
 
+export type DatabaseBackupResult =
+  | { ok: true; requiresLogin?: boolean }
+  | { ok: false; cancelled: true }
+  | { ok: false; error: string };
+
 // ---- Notes ----
 
 /**

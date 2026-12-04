@@ -286,18 +286,10 @@ private fun NoteDetail(
 
             Spacer(Modifier.height(12.dp))
 
-            OutlinedTextField(
+            MarkdownNoteTextField(
                 value = contentText,
                 onValueChange = { contentText = it },
-                placeholder = { Text("Write your note here...", color = Slate500) },
-                textStyle = LocalTextStyle.current.copy(fontSize = 14.sp, color = Slate200),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = Base700,
-                    unfocusedContainerColor = Color.Transparent,
-                    focusedBorderColor = Brand,
-                    unfocusedBorderColor = Color.Transparent,
-                    cursorColor = Brand
-                ),
+                placeholderText = "Write your note here...",
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)

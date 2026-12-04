@@ -1,5 +1,6 @@
 import type {
   AuthResult,
+  DatabaseBackupResult,
   LinkCheckResult,
   LinkCreateInput,
   LinkDeleteResult,
@@ -41,6 +42,10 @@ declare global {
       create: (input: NoteCreateInput) => Promise<NoteResult>;
       update: (id: number, input: NoteUpdateInput) => Promise<NoteResult>;
       remove: (id: number) => Promise<NoteDeleteResult>;
+    };
+    settings: {
+      exportSql: () => Promise<DatabaseBackupResult>;
+      importSql: () => Promise<DatabaseBackupResult>;
     };
   }
 }

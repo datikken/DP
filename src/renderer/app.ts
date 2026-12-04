@@ -42,6 +42,7 @@ function persistMode(value: Mode): void {
 }
 
 let mode: Mode = restoreMode();
+let settingsOpen = false;
 
 // Links state
 let links: Link[] = [];
@@ -63,6 +64,7 @@ let noteSearch = '';
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 const sidebarList = $<HTMLElement>('sidebar-list');
+const appSidebar = $<HTMLElement>('app-sidebar');
 const sidebarEmpty = $<HTMLDivElement>('sidebar-empty');
 const sidebarNoMatch = $<HTMLDivElement>('sidebar-no-match');
 const searchInput = $<HTMLInputElement>('search-input');
@@ -77,6 +79,10 @@ const messageEl = $<HTMLParagraphElement>('message');
 const greeting = $<HTMLParagraphElement>('greeting');
 const accountName = $<HTMLSpanElement>('account-name');
 const logoutBtn = $<HTMLButtonElement>('logout-btn');
+const settingsBtn = $<HTMLButtonElement>('settings-btn');
+const settingsView = $<HTMLElement>('settings-view');
+const exportSqlBtn = $<HTMLButtonElement>('export-sql-btn');
+const importSqlBtn = $<HTMLButtonElement>('import-sql-btn');
 
 const linksView = $<HTMLElement>('links-view');
 const notesView = $<HTMLElement>('notes-view');
@@ -230,8 +236,13 @@ function renderModeChrome(): void {
   }
 
   const isLinks = mode === 'links';
-  setShown(linksView, isLinks, 'flex');
-  setShown(notesView, !isLinks, 'flex');
+  appSidebar.classList.toggle('hidden', settingsOpen);
+  setShown(linksView, !settingsOpen && isLinks, 'flex');
+  setShown(notesView, !settingsOpen && !isLinks, 'flex');
+  setShown(settingsView, settingsOpen, 'flex');
+  settingsBtn.setAttribute('aria-pressed', String(settingsOpen));
+  settingsBtn.title = settingsOpen ? 'Back to workspace' : 'Settings';
+  settingsBtn.setAttribute('aria-label', settingsOpen ? 'Back to workspace' : 'Settings');
 
   listTitle.textContent = isLinks ? 'Links' : 'Notes';
   newBtn.textContent = isLinks ? '+ New link' : '+ New note';
@@ -251,6 +262,11 @@ function setMode(next: Mode): void {
   persistMode(mode);
   renderModeChrome();
   render();
+}
+
+function setSettingsOpen(open: boolean): void {
+  settingsOpen = open;
+  renderModeChrome();
 }
 
 // ---------------------------------------------------------------------------
@@ -928,6 +944,46 @@ async function deleteNote(note: Note): Promise<void> {
   }
 }
 
+async function exportSqlBackup(): Promise<void> {
+  try {
+    const result = await window.settings.exportSql();
+    if (result.ok) {
+      setMessage('Database exported successfully.', 'success');
+    } else if ('error' in result) {
+      setMessage(result.error, 'error');
+    }
+  } catch (err) {
+    console.error('Failed to export the database backup:', err);
+    setMessage('Could not export the database backup.', 'error');
+  }
+}
+
+async function importSqlBackup(): Promise<void> {
+  const confirmed = window.confirm(
+    'Importing a SQL backup replaces all current accounts, links, and notes. Continue?'
+  );
+  if (!confirmed) return;
+
+  try {
+    const result = await window.settings.importSql();
+    if (!result.ok) {
+      if ('error' in result) setMessage(result.error, 'error');
+      return;
+    }
+    if (result.requiresLogin) {
+      window.location.href = 'index.html';
+      return;
+    }
+
+    await Promise.all([loadLinks(), loadNotes()]);
+    render();
+    setMessage('Database imported successfully.', 'success');
+  } catch (err) {
+    console.error('Failed to import the database backup:', err);
+    setMessage('Could not import the database backup.', 'error');
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Wiring
 // ---------------------------------------------------------------------------
@@ -976,6 +1032,9 @@ noteModal.addEventListener('click', (e) => {
 noteContentInput.addEventListener('input', updateNoteCharCount);
 
 logoutBtn.addEventListener('click', () => void logout());
+settingsBtn.addEventListener('click', () => setSettingsOpen(!settingsOpen));
+exportSqlBtn.addEventListener('click', () => void exportSqlBackup());
+importSqlBtn.addEventListener('click', () => void importSqlBackup());
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
@@ -983,6 +1042,8 @@ document.addEventListener('keydown', (e) => {
     closeLinkModal();
   } else if (!noteModal.classList.contains('hidden')) {
     closeNoteModal();
+  } else if (settingsOpen) {
+    setSettingsOpen(false);
   }
 });
 

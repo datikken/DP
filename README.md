@@ -130,30 +130,10 @@ npm run dev        # = npm run build && electron .
 | **Windows** (NSIS installer, x64) | `npm run dist:win` | `release/DailyPlanner-Setup-<ver>-x64.exe` | Uses `electron-builder.config.js` (`win` + `nsis` are defined). Per-user install, no admin needed. |
 | **Windows** (unpacked, fast) | `npm run pack:win` | `release/win-unpacked/` | Same config, `--dir` only (no installer). |
 | **macOS** | `npx electron-builder --mac --config electron-builder.config.js` | `release/DailyPlanner-<ver>.dmg` | **Must run on macOS.** Config has no `mac` block yet — see below. |
-| **Linux** | `npx electron-builder --linux --config electron-builder.config.js` | `release/DailyPlanner-<ver>.AppImage` | **Must run on Linux** (or a Linux CI/Docker). Config has no `linux` block yet — see below. |
+| **Linux** (unpacked, x64) | `npm run pack:linux` | `release/linux-unpacked/` | Must run on Linux (or Linux CI/Docker). |
+| **Linux** (AppImage + pacman, x64) | `npm run dist:linux` | `release/` | Must run on Linux (or Linux CI/Docker); targets are defined in `electron-builder.config.js`. |
 
-> **Important:** `electron-builder.config.js` currently defines **only a Windows target**. There are **no** `dist:mac` / `dist:linux` npm scripts. Use the `npx` commands above, and add `mac`/`linux` blocks (and scripts) to the config if you want first-class support. Minimal additions:
-
-```js
-// electron-builder.config.js — add alongside the existing `win` block
-mac: {
-  target: ['dmg'],
-  category: 'public.app-category.productivity',
-  icon: 'build/icon.icns',   // provide a mac icon
-},
-linux: {
-  target: ['AppImage'],
-  category: 'Utility',
-  icon: 'build/icon.png',
-},
-```
-
-Matching npm scripts (optional):
-
-```jsonc
-"dist:mac":   "npm run icon && npm run build && electron-builder --mac --config electron-builder.config.js",
-"dist:linux": "npm run icon && npm run build && electron-builder --linux --config electron-builder.config.js"
-```
+> Linux has first-class build scripts and targets. macOS does not yet have a configured target or npm script.
 
 ### 3.4 Platform build matrix (what runs where)
 
@@ -175,6 +155,8 @@ Matching npm scripts (optional):
 | `copy:html` | node | copies `src/renderer/*.html` → `dist/renderer/` |
 
 The `icon` script (`node scripts/make-icon.js`) generates `build/icon.ico` + `build/icon.png` in code — no binary assets are committed.
+
+In the desktop app, the gear beside **Log out** opens **Database settings**. Export saves all accounts, links, and notes to a SQL backup; importing one replaces the current database and may require you to sign in again.
 
 ---
 
@@ -264,6 +246,8 @@ Writes `mipmap-*` raster icons (needed for Android 7.x on `minSdk 24`) into `and
 | `npm run dev` / `npm start` | Build then launch Electron |
 | `npm run dist:win` | Windows NSIS installer → `release/` |
 | `npm run pack:win` | Windows unpacked dir → `release/win-unpacked/` |
+| `npm run dist:linux` | Linux AppImage + pacman packages → `release/` |
+| `npm run pack:linux` | Linux unpacked dir → `release/linux-unpacked/` |
 | `npm run icon` | Regenerate desktop icons (`build/icon.ico`, `icon.png`) |
 | `npm run icon:android` | Regenerate Android mipmap icons |
 | `npx tsc --noEmit` | Type-check without emitting |
@@ -287,7 +271,7 @@ Writes `mipmap-*` raster icons (needed for Android 7.x on `minSdk 24`) into `and
 |---|---|
 | `npm install` fails on `node-sqlite3-wasm` | Ensure Node 18+; this package is prebuilt WASM — no compiler needed. Delete `node_modules` + `package-lock.json` and retry. |
 | Desktop app window is blank | Run `npm run build` first (or `npm run dev`, which builds automatically). |
-| macOS/Linux build fails | `electron-builder.config.js` has no `mac`/`linux` block yet — see [§3.3](#33-build-per-platform); build on the matching OS. |
+| Linux packages fail to build | Run `npm run dist:linux` on Linux (or Linux CI/Docker); see [§3.3](#33-build-per-platform). |
 | `SDK location not found` (Android) | Create `android/local.properties` with `sdk.dir=...` or set `ANDROID_HOME`. |
 | Android `Unsupported class file major version` | Use JDK **17+** (Android Studio → Gradle JDK setting). |
 | `INSTALL_FAILED_OLDER_SDK` | Phone is below Android 7.0 (API 24) — the minimum supported. |

@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AuthResult,
+  DatabaseBackupResult,
   LinkCheckResult,
   LinkCreateInput,
   LinkDeleteResult,
@@ -65,11 +66,18 @@ const notesApi = {
     ipcRenderer.invoke('note:delete', { id }),
 };
 
+const settingsApi = {
+  exportSql: (): Promise<DatabaseBackupResult> => ipcRenderer.invoke('settings:exportSql'),
+  importSql: (): Promise<DatabaseBackupResult> => ipcRenderer.invoke('settings:importSql'),
+};
+
 contextBridge.exposeInMainWorld('auth', authApi);
 contextBridge.exposeInMainWorld('links', linksApi);
 contextBridge.exposeInMainWorld('notes', notesApi);
+contextBridge.exposeInMainWorld('settings', settingsApi);
 
 export type AuthApi = typeof authApi;
 export type LinksApi = typeof linksApi;
 export type NotesApi = typeof notesApi;
+export type SettingsApi = typeof settingsApi;
 

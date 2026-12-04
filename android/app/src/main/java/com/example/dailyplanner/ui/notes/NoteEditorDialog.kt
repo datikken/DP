@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
@@ -69,15 +68,13 @@ fun NoteEditorDialog(
 
                 Spacer(Modifier.height(12.dp))
                 FieldLabel("Content")
-                OutlinedTextField(
+                MarkdownNoteTextField(
                     value = editor.content,
                     onValueChange = { v -> onUpdate { it.copy(content = v, error = null) } },
                     enabled = !editor.saving,
-                    placeholder = { Text("Write anything here…", color = Slate500) },
-                    colors = noteFieldColors(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 160.dp)
+                    placeholderText = "Write anything here…",
+                    minHeight = 160,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Text(
                     text = "${editor.content.length} characters",

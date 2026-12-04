@@ -12,7 +12,7 @@
   <body class="block bg-base-900">
     <div class="flex h-screen overflow-hidden">
       <!-- Sidebar: mode switcher + the active mode's list -->
-      <aside class="flex w-80 shrink-0 flex-col border-r border-base-700 bg-base-800">
+      <aside id="app-sidebar" class="flex w-80 shrink-0 flex-col border-r border-base-700 bg-base-800">
         <!-- Mode switcher: Links CRUD or Notes CRUD -->
         <div class="border-b border-base-700 px-3 pb-2 pt-3">
           <div class="mb-2 flex items-center justify-between">
@@ -160,13 +160,40 @@
           class="flex items-center justify-between border-b border-base-700 bg-base-800 px-6 py-4"
         >
           <p id="greeting" class="text-sm text-slate-400"></p>
-          <button
-            id="logout-btn"
-            type="button"
-            class="rounded-lg bg-base-600 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-base-700"
-          >
-            Log out
-          </button>
+          <div class="flex items-center gap-2">
+            <button
+              id="settings-btn"
+              type="button"
+              title="Settings"
+              aria-label="Settings"
+              aria-pressed="false"
+              class="rounded-lg bg-base-600 p-2 text-slate-300 transition hover:bg-base-700 hover:text-slate-100"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                width="18"
+                height="18"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path
+                  d="M19.14 12.94c.04-.31.06-.62.06-.94s-.02-.63-.07-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.61-.22l-2.39.96a7.28 7.28 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.88 2h-3.76a.5.5 0 0 0-.49.42L9.27 4.96c-.59.22-1.15.55-1.63.94l-2.39-.96a.5.5 0 0 0-.61.22L2.72 8.48a.5.5 0 0 0 .12.64l2.03 1.58c-.05.3-.07.61-.07.94s.02.64.07.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .61.22l2.39-.96c.48.39 1.03.71 1.63.94l.36 2.54a.5.5 0 0 0 .49.42h3.76a.5.5 0 0 0 .49-.42l.36-2.54c.6-.23 1.15-.55 1.63-.94l2.39.96a.5.5 0 0 0 .61-.22l1.92-3.32a.5.5 0 0 0-.12-.64z"
+                />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            </button>
+            <button
+              id="logout-btn"
+              type="button"
+              class="rounded-lg bg-base-600 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-base-700"
+            >
+              Log out
+            </button>
+          </div>
         </header>
 
         <main class="flex min-h-0 flex-1 flex-col p-6">
@@ -302,6 +329,35 @@
                 id="note-content"
                 class="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-base-600 bg-base-800 p-5 font-sans text-sm leading-relaxed text-slate-200"
               ></pre>
+            </div>
+          </section>
+
+          <!-- ============ SETTINGS VIEW ============ -->
+          <section id="settings-view" class="hidden min-h-0 flex-1">
+            <div class="mx-auto w-full max-w-2xl rounded-xl border border-base-600 bg-base-800 p-6">
+              <h2 class="text-xl font-bold text-slate-100">Database settings</h2>
+              <p class="mt-2 text-sm text-slate-400">
+                Export or import all accounts, links, and notes as a standard SQL backup file.
+              </p>
+              <div class="mt-6 flex flex-wrap gap-3">
+                <button
+                  id="export-sql-btn"
+                  type="button"
+                  class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-dark"
+                >
+                  Export SQL backup
+                </button>
+                <button
+                  id="import-sql-btn"
+                  type="button"
+                  class="rounded-lg bg-base-600 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-base-700"
+                >
+                  Import SQL backup
+                </button>
+              </div>
+              <p class="mt-4 text-xs text-slate-500">
+                Import replaces the current database. Export a backup first if you want to keep it.
+              </p>
             </div>
           </section>
         </main>
