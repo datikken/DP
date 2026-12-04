@@ -76,6 +76,19 @@ export type DatabaseBackupResult =
   | { ok: false; cancelled: true }
   | { ok: false; error: string };
 
+export interface VoiceModelProgress {
+  received: number;
+  total: number | null;
+}
+
+export type VoiceModelResult =
+  | { ok: true }
+  | { ok: false; error: string };
+
+export type VoiceTranscriptionResult =
+  | { ok: true; text: string }
+  | { ok: false; error: string };
+
 // ---- Notes ----
 
 /**

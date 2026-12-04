@@ -32,10 +32,20 @@ module.exports = {
     '!**/*.md',
   ],
 
-  // node-sqlite3-wasm loads its .wasm file from disk at runtime, so the module
-  // must stay unpacked inside the asar archive.
+  extraResources: [
+    {
+      from: 'build/whisper-model/ggml-tiny.bin',
+      to: 'whisper-model/ggml-tiny.bin',
+    },
+  ],
+
+  // These modules load WebAssembly and worker scripts from disk at runtime, so
+  // they must stay unpacked inside the asar archive.
   asar: true,
-  asarUnpack: ['**/node_modules/node-sqlite3-wasm/**'],
+  asarUnpack: [
+    '**/node_modules/node-sqlite3-wasm/**',
+    '**/node_modules/whisper.cpp/**',
+  ],
 
   // The app has no native modules to rebuild (sqlite is WebAssembly), but bcryptjs
   // and node-sqlite3-wasm are runtime dependencies and must be bundled.

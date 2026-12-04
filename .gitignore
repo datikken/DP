@@ -32,6 +32,7 @@ dist/
 build/icon.ico
 build/icon.png
 build/icon-preview.png
+build/whisper-model/
 
 # electron-builder output: installers + unpacked Electron runtime.
 release/

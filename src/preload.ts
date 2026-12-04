@@ -14,6 +14,9 @@ import type {
   NoteResult,
   NoteUpdateInput,
   OpenExternalResult,
+  VoiceModelProgress,
+  VoiceModelResult,
+  VoiceTranscriptionResult,
 } from './types';
 
 const authApi = {
@@ -71,13 +74,27 @@ const settingsApi = {
   importSql: (): Promise<DatabaseBackupResult> => ipcRenderer.invoke('settings:importSql'),
 };
 
+const voiceApi = {
+  prepareModel: (): Promise<VoiceModelResult> => ipcRenderer.invoke('voice:prepare-model'),
+  transcribe: (samples: Float32Array): Promise<VoiceTranscriptionResult> =>
+    ipcRenderer.invoke('voice:transcribe', { samples }),
+  onModelDownloadProgress: (callback: (progress: VoiceModelProgress) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: VoiceModelProgress): void =>
+      callback(progress);
+    ipcRenderer.on('voice:model-download-progress', listener);
+    return () => ipcRenderer.removeListener('voice:model-download-progress', listener);
+  },
+};
+
 contextBridge.exposeInMainWorld('auth', authApi);
 contextBridge.exposeInMainWorld('links', linksApi);
 contextBridge.exposeInMainWorld('notes', notesApi);
 contextBridge.exposeInMainWorld('settings', settingsApi);
+contextBridge.exposeInMainWorld('voice', voiceApi);
 
 export type AuthApi = typeof authApi;
 export type LinksApi = typeof linksApi;
 export type NotesApi = typeof notesApi;
 export type SettingsApi = typeof settingsApi;
+export type VoiceApi = typeof voiceApi;
 

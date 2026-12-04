@@ -1,4 +1,5 @@
 import type { AuthResult } from '../types';
+import { initializeVoiceInput } from './voice-input';
 
 type Mode = 'login' | 'register';
 
@@ -117,6 +118,7 @@ form.addEventListener('submit', async (e) => {
 
 // Initialise tab styling
 applyTabClasses(true);
+initializeVoiceInput();
 
 // Auto-resume a remembered session (see redirectIfSignedIn).
 void redirectIfSignedIn();

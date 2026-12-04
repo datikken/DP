@@ -8,6 +8,7 @@ import type {
 } from '../types';
 import { NOTE_CONTENT_MAX } from '../types';
 import { validateUrl } from '../validation';
+import { initializeVoiceInput } from './voice-input';
 
 /**
  * Workspace renderer: one window hosting two CRUD modes — Links and Notes.
@@ -1057,6 +1058,8 @@ async function logout(): Promise<void> {
 window.auth.onLoggedOut(() => {
   window.location.href = 'index.html';
 });
+
+initializeVoiceInput();
 
 async function boot(): Promise<void> {
   renderModeChrome();

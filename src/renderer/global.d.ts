@@ -13,6 +13,9 @@ import type {
   NoteResult,
   NoteUpdateInput,
   OpenExternalResult,
+  VoiceModelProgress,
+  VoiceModelResult,
+  VoiceTranscriptionResult,
 } from '../types';
 
 declare global {
@@ -46,6 +49,11 @@ declare global {
     settings: {
       exportSql: () => Promise<DatabaseBackupResult>;
       importSql: () => Promise<DatabaseBackupResult>;
+    };
+    voice: {
+      prepareModel: () => Promise<VoiceModelResult>;
+      transcribe: (samples: Float32Array) => Promise<VoiceTranscriptionResult>;
+      onModelDownloadProgress: (callback: (progress: VoiceModelProgress) => void) => () => void;
     };
   }
 }
