@@ -47,6 +47,11 @@ declare global {
       exportSql: () => Promise<DatabaseBackupResult>;
       importSql: () => Promise<DatabaseBackupResult>;
     };
+    app: {
+      onFlushRequest: (callback: () => void) => void;
+      flushDone: () => void;
+      copyText: (text: string) => Promise<{ ok: boolean }>;
+    };
   }
 }
 

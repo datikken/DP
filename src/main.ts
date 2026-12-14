@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell, Tray } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
@@ -46,6 +46,11 @@ let tray: Tray | null = null;
  * close-to-tray behaviour.
  */
 let isQuitting = false;
+
+/** Whether the renderer has been asked to flush pending edits on quit. */
+let flushingBeforeQuit = false;
+/** Whether the renderer confirmed its edits are flushed (or we gave up). */
+let flushResolved = false;
 
 /**
  * The currently authenticated user's id, held in the main process only.
@@ -498,6 +503,17 @@ ipcMain.handle('note:delete', (_event, { id }: { id: number }) => {
   return deleteNote(userId, Number(id));
 });
 
+ipcMain.handle('clipboard:writeText', (_event, { text }: { text: string }) => {
+  clipboard.writeText(text);
+  return { ok: true };
+});
+
+// The renderer finished flushing its pending edits; resume quitting.
+ipcMain.on('app:flush-done', () => {
+  flushResolved = true;
+  app.quit();
+});
+
 // ---- App lifecycle ----
 /**
  * Only one instance of the app may run: a second launch must not create a
@@ -565,8 +581,29 @@ if (!hasSingleInstanceLock) {
     // Intentionally empty: the tray keeps the app alive until "Quit".
   });
 
-  app.on('before-quit', () => {
+  app.on('before-quit', (event) => {
     isQuitting = true;
+    // Give the renderer a beat to flush any in-progress inline edits (link
+    // name/URL, note title/content) before the window is torn down.
+    if (
+      !flushResolved &&
+      currentUserId !== null &&
+      mainWindow &&
+      !mainWindow.isDestroyed()
+    ) {
+      event.preventDefault();
+      if (!flushingBeforeQuit) {
+        flushingBeforeQuit = true;
+        mainWindow.webContents.send('app:flush-pending');
+        // Fallback: if the renderer is gone or never replies, quit anyway.
+        setTimeout(() => {
+          if (!flushResolved) {
+            flushResolved = true;
+            app.quit();
+          }
+        }, 1500);
+      }
+    }
   });
 
   app.on('will-quit', () => {

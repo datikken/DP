@@ -71,13 +71,29 @@ const settingsApi = {
   importSql: (): Promise<DatabaseBackupResult> => ipcRenderer.invoke('settings:importSql'),
 };
 
+const appApi = {
+  /** Fires right before the app quits so the renderer can flush pending edits. */
+  onFlushRequest: (callback: () => void): void => {
+    ipcRenderer.on('app:flush-pending', () => callback());
+  },
+  /** Signals that pending edits are flushed; the main process then quits. */
+  flushDone: (): void => {
+    ipcRenderer.send('app:flush-done');
+  },
+  /** Copies text to the system clipboard (delegated to the main process). */
+  copyText: (text: string): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('clipboard:writeText', { text }),
+};
+
 contextBridge.exposeInMainWorld('auth', authApi);
 contextBridge.exposeInMainWorld('links', linksApi);
 contextBridge.exposeInMainWorld('notes', notesApi);
 contextBridge.exposeInMainWorld('settings', settingsApi);
+contextBridge.exposeInMainWorld('app', appApi);
 
 export type AuthApi = typeof authApi;
 export type LinksApi = typeof linksApi;
 export type NotesApi = typeof notesApi;
 export type SettingsApi = typeof settingsApi;
+export type AppApi = typeof appApi;
 

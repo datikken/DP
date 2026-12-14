@@ -258,9 +258,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Switches the workspace between Links and Notes. */
+    /** Switches the workspace between Links and Notes, and clears the selection. */
     fun setWorkspaceMode(mode: WorkspaceMode) {
-        _state.update { it.copy(workspaceMode = mode) }
+        _state.update { 
+            it.copy(
+                workspaceMode = mode,
+                selectedId = null,
+                selectedNoteId = null
+            )
+        }
     }
 
     // ---- Links ----
@@ -626,6 +632,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val editor = _state.value.noteEditor ?: return
 
         val name = editor.name.trim()
+        val content = editor.content.trim()
+
+        // Ensure at least title or content is filled
+        if (name.isEmpty() && content.isEmpty()) {
+            updateNoteEditor { it.copy(error = "Please enter a title or content.") }
+            return
+        }
         if (name.isEmpty()) {
             updateNoteEditor { it.copy(error = "Note title is required.") }
             return
@@ -636,7 +649,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             return
         }
-        if (editor.content.length > NOTE_CONTENT_MAX) {
+        if (content.length > NOTE_CONTENT_MAX) {
             updateNoteEditor { it.copy(error = "Note content is too long.") }
             return
         }

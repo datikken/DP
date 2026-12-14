@@ -52,10 +52,16 @@ let linkSearch = '';
 const checkingIds = new Set<number>();
 let refreshingAll = false;
 
+/** Drag-and-drop reorder state for the links sidebar. */
+let draggingLinkId: number | null = null;
+let draggingGroup: 'pinned' | 'unpinned' | null = null;
+
 // Notes state
 let notes: Note[] = [];
 let selectedNoteId: number | null = null;
 let noteSearch = '';
+/** Whether the note detail shows the rendered Markdown preview. */
+let notePreviewMode = false;
 
 // ---------------------------------------------------------------------------
 // Element refs
@@ -89,22 +95,22 @@ const notesView = $<HTMLElement>('notes-view');
 
 const linksEmpty = $<HTMLDivElement>('links-empty');
 const linkDetail = $<HTMLDivElement>('link-detail');
-const detailName = $<HTMLHeadingElement>('detail-name');
-const detailUrl = $<HTMLParagraphElement>('detail-url');
+const detailName = $<HTMLInputElement>('detail-name');
+const detailUrl = $<HTMLInputElement>('detail-url');
 const detailStatus = $<HTMLElement>('detail-status');
 const detailCheck = $<HTMLElement>('detail-check');
 const detailCreated = $<HTMLElement>('detail-created');
 const detailUpdated = $<HTMLElement>('detail-updated');
 const openBtn = $<HTMLButtonElement>('open-btn');
-const editBtn = $<HTMLButtonElement>('edit-btn');
+const copyUrlBtn = $<HTMLButtonElement>('copy-url-btn');
 const deleteBtn = $<HTMLButtonElement>('delete-btn');
 
 const notesEmpty = $<HTMLDivElement>('notes-empty');
 const noteDetail = $<HTMLDivElement>('note-detail');
-const noteTitle = $<HTMLHeadingElement>('note-title');
+const noteTitle = $<HTMLInputElement>('note-title');
 const noteMeta = $<HTMLParagraphElement>('note-meta');
-const noteContent = $<HTMLPreElement>('note-content');
-const noteEditBtn = $<HTMLButtonElement>('note-edit-btn');
+const noteContent = $<HTMLTextAreaElement>('note-content');
+const copyNoteBtn = $<HTMLButtonElement>('copy-note-btn');
 const noteDeleteBtn = $<HTMLButtonElement>('note-delete-btn');
 
 // Link modal
@@ -133,9 +139,27 @@ const noteNameInput = $<HTMLInputElement>('note-name');
 const noteContentInput = $<HTMLTextAreaElement>('note-content-input');
 const noteContentCount = $<HTMLSpanElement>('note-content-count');
 
+// Markdown note editor
+const noteModeLabel = $<HTMLSpanElement>('note-mode-label');
+const noteModeEdit = $<HTMLButtonElement>('note-mode-edit');
+const noteModePreview = $<HTMLButtonElement>('note-mode-preview');
+const noteFormatBar = $<HTMLElement>('note-format-bar');
+const notePreviewEl = $<HTMLDivElement>('note-preview');
+
 // ---------------------------------------------------------------------------
 // Formatting helpers
 // ---------------------------------------------------------------------------
+
+let messageTimer: number | null = null;
+
+function clearMessage(): void {
+  if (messageTimer !== null) {
+    window.clearTimeout(messageTimer);
+    messageTimer = null;
+  }
+  messageEl.textContent = '';
+  messageEl.className = 'mb-4 min-h-[20px] text-sm text-slate-400';
+}
 
 function setMessage(text: string, type: 'error' | 'success' | '' = ''): void {
   messageEl.textContent = text;
@@ -146,6 +170,18 @@ function setMessage(text: string, type: 'error' | 'success' | '' = ''): void {
       : type === 'success'
       ? 'text-green-400'
       : 'text-slate-400');
+
+  if (messageTimer !== null) window.clearTimeout(messageTimer);
+  messageTimer = window.setTimeout(clearMessage, 2000);
+}
+
+async function copyText(text: string, successMsg: string): Promise<void> {
+  if (!text) {
+    setMessage('Nothing to copy.', 'error');
+    return;
+  }
+  await window.app.copyText(text);
+  setMessage(successMsg, 'success');
 }
 
 function fmt(value: string | null): string {
@@ -259,6 +295,7 @@ function renderModeChrome(): void {
 function setMode(next: Mode): void {
   if (mode === next) return;
   mode = next;
+  clearMessage();
   persistMode(mode);
   renderModeChrome();
   render();
@@ -323,7 +360,7 @@ function renderLinksSidebar(): void {
   if (pinned.length > 0) {
     sidebarList.appendChild(makeGroupHeader('Pinned', pinned.length));
     const group = makeGroup('pinned');
-    for (const link of pinned) group.appendChild(makeLinkItem(link));
+    for (const link of pinned) group.appendChild(makeLinkItem(link, 'pinned'));
     sidebarList.appendChild(group);
   }
 
@@ -332,7 +369,7 @@ function renderLinksSidebar(): void {
       sidebarList.appendChild(makeGroupHeader('All links', unpinned.length));
     }
     const group = makeGroup('unpinned');
-    for (const link of unpinned) group.appendChild(makeLinkItem(link));
+    for (const link of unpinned) group.appendChild(makeLinkItem(link, 'unpinned'));
     sidebarList.appendChild(group);
   }
 }
@@ -361,7 +398,7 @@ function makeGroupHeader(label: string, count: number): HTMLDivElement {
  * A sidebar row: status circle, title + subtitle, and a pin toggle.
  * Clicking selects the link; the status circle re-runs its HTTP check.
  */
-function makeLinkItem(link: Link): HTMLLIElement {
+function makeLinkItem(link: Link, group: 'pinned' | 'unpinned'): HTMLLIElement {
   const item = document.createElement('li');
   item.dataset.id = String(link.id);
   item.className =
@@ -384,7 +421,114 @@ function makeLinkItem(link: Link): HTMLLIElement {
   textWrap.append(title, sub);
   item.append(makeStatusCircle(link), textWrap, makePinButton(link));
   item.addEventListener('click', () => selectLink(link.id));
+  item.draggable = linkSearch.trim() === '';
+  attachLinkDrag(item, link, group);
   return item;
+}
+
+/** Wires HTML5 drag-and-drop so a link can be reordered within its own group. */
+function attachLinkDrag(
+  item: HTMLLIElement,
+  link: Link,
+  group: 'pinned' | 'unpinned'
+): void {
+  item.addEventListener('dragstart', (e) => {
+    if (linkSearch.trim() !== '') {
+      e.preventDefault();
+      return;
+    }
+    draggingLinkId = link.id;
+    draggingGroup = group;
+    item.classList.add('dragging');
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', String(link.id));
+    }
+  });
+
+  item.addEventListener('dragend', () => {
+    item.classList.remove('dragging');
+    draggingLinkId = null;
+    draggingGroup = null;
+    clearDragIndicators();
+  });
+
+  item.addEventListener('dragover', (e) => {
+    if (
+      draggingLinkId === null ||
+      draggingLinkId === link.id ||
+      draggingGroup !== group
+    ) {
+      return;
+    }
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    const rect = item.getBoundingClientRect();
+    const before = e.clientY < rect.top + rect.height / 2;
+    clearDragIndicators();
+    item.classList.add(before ? 'drop-before' : 'drop-after');
+  });
+
+  item.addEventListener('dragleave', () => {
+    item.classList.remove('drop-before', 'drop-after');
+  });
+
+  item.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const rect = item.getBoundingClientRect();
+    const before = e.clientY < rect.top + rect.height / 2;
+    item.classList.remove('drop-before', 'drop-after');
+    void handleLinkDrop(link.id, before);
+  });
+}
+
+function clearDragIndicators(): void {
+  sidebarList
+    .querySelectorAll('.drop-before, .drop-after')
+    .forEach((el) => el.classList.remove('drop-before', 'drop-after'));
+}
+
+/** Persists a drop: rebuilds the dragged link's group order and reorders. */
+async function handleLinkDrop(targetId: number, before: boolean): Promise<void> {
+  const draggedId = draggingLinkId;
+  const group = draggingGroup;
+  draggingLinkId = null;
+  draggingGroup = null;
+  clearDragIndicators();
+  if (draggedId === null || group === null || draggedId === targetId) return;
+
+  const pinnedIds = links.filter((l) => l.pinned === 1).map((l) => l.id);
+  const unpinnedIds = links.filter((l) => l.pinned !== 1).map((l) => l.id);
+  const pinnedCount = pinnedIds.length;
+
+  const groupIds = group === 'pinned' ? pinnedIds : unpinnedIds;
+  if (!groupIds.includes(draggedId) || !groupIds.includes(targetId)) return;
+
+  const newGroup = groupIds.filter((id) => id !== draggedId);
+  let toIndex = newGroup.indexOf(targetId);
+  if (toIndex < 0) return;
+  if (!before) toIndex += 1;
+  newGroup.splice(toIndex, 0, draggedId);
+
+  const orderedIds =
+    group === 'pinned'
+      ? [...newGroup, ...unpinnedIds]
+      : [...pinnedIds, ...newGroup];
+
+  try {
+    const res = await window.links.reorder(orderedIds, pinnedCount);
+    if (res.ok) {
+      links = res.links;
+      if (mode === 'links') renderLinks();
+    } else {
+      setMessage(res.error || 'Could not save the new order.', 'error');
+      await loadLinks();
+    }
+  } catch (err) {
+    setMessage('Could not save the new order.', 'error');
+    console.error(err);
+    await loadLinks();
+  }
 }
 
 function makeStatusCircle(link: Link): HTMLButtonElement {
@@ -462,10 +606,10 @@ function renderLinkDetail(): void {
   setShown(linkDetail, link !== undefined, 'block');
   if (!link) return;
 
-  const hasName = link.name !== null && link.name !== '';
-  detailName.textContent = hasName ? link.name : '';
-  detailName.classList.toggle('hidden', !hasName);
-  detailUrl.textContent = link.url;
+  detailName.value = link.name ?? '';
+  detailName.readOnly = true;
+  detailUrl.value = link.url;
+  detailUrl.readOnly = true;
 
   detailStatus.innerHTML = '';
   const statusRow = document.createElement('div');
@@ -484,6 +628,71 @@ function renderLinkDetail(): void {
   detailCheck.textContent = fmt(link.last_check);
   detailCreated.textContent = fmt(link.created_at);
   detailUpdated.textContent = fmt(link.updated_at);
+}
+
+/**
+ * Saves the currently-edited link name/URL. Called on blur (any click away)
+ * and before the app quits, so inline edits are persisted without an Edit
+ * button or a modal round-trip.
+ */
+async function saveEditedLink(): Promise<void> {
+  const link = links.find((l) => l.id === selectedLinkId);
+  if (!link) return;
+
+  const name = detailName.value.trim();
+  const url = detailUrl.value.trim();
+  const nameChanged = name !== (link.name ?? '');
+  const urlChanged = url !== link.url;
+  if (!nameChanged && !urlChanged) return;
+
+  const urlCheck = validateUrl(url);
+  if (!urlCheck.ok) {
+    // Revert and report, leaving the saved values intact.
+    detailName.value = link.name ?? '';
+    detailUrl.value = link.url;
+    setMessage(urlCheck.error, 'error');
+    return;
+  }
+
+  detailName.readOnly = true;
+  detailUrl.readOnly = true;
+
+  try {
+    const res = await window.links.update(link.id, {
+      url: urlCheck.url,
+      name: name === '' ? null : name,
+      // Keep the checker-managed fields untouched on a rename/edit.
+      http_status: link.http_status,
+      last_check: link.last_check,
+    });
+    if (res.ok) {
+      setMessage('Link saved.', 'success');
+      await loadLinks();
+    } else {
+      detailName.value = link.name ?? '';
+      detailUrl.value = link.url;
+      setMessage(res.error || 'Could not save the link.', 'error');
+    }
+  } catch (err) {
+    console.error('Failed to save link:', err);
+    detailName.value = link.name ?? '';
+    detailUrl.value = link.url;
+    setMessage('Could not save the link.', 'error');
+  }
+}
+
+function wireLinkEditing(): void {
+  detailName.addEventListener('focus', () => {
+    detailName.readOnly = false;
+    detailName.select();
+  });
+  detailName.addEventListener('blur', () => void saveEditedLink());
+
+  detailUrl.addEventListener('focus', () => {
+    detailUrl.readOnly = false;
+    detailUrl.select();
+  });
+  detailUrl.addEventListener('blur', () => void saveEditedLink());
 }
 
 // ---- Notes ----
@@ -570,14 +779,508 @@ function renderNoteDetail(): void {
   setShown(noteDetail, note !== undefined, 'flex');
   if (!note) return;
 
-  const isEmpty = note.content.trim() === '';
-  noteTitle.textContent = note.name || 'Untitled';
+  noteTitle.value = note.name || 'Untitled';
+  noteTitle.readOnly = true;
   noteMeta.textContent = `Created ${fmt(note.created_at)} · Updated ${fmt(note.updated_at)}`;
-  noteContent.textContent = isEmpty ? '(empty note)' : note.content;
-  noteContent.className =
-    'min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words rounded-xl border ' +
-    'border-base-600 bg-base-800 p-5 font-sans text-sm leading-relaxed ' +
-    (isEmpty ? 'italic text-slate-500' : 'text-slate-200');
+  noteContent.value = note.content;
+  noteContent.readOnly = true;
+  noteContent.classList.toggle('italic', note.content.trim() === '');
+  noteContent.classList.toggle('text-slate-500', note.content.trim() === '');
+  noteContent.classList.toggle('text-slate-200', note.content.trim() !== '');
+
+  renderNoteMode();
+}
+
+/**
+ * Saves the currently-edited title/content. Called on blur: any change is
+ * persisted via the note update endpoint, so the database stays in sync.
+ */
+async function saveEditedNote(force = false): Promise<void> {
+  const note = notes.find((n) => n.id === selectedNoteId);
+  if (!note) return;
+
+  const name = noteTitle.value.trim();
+  const content = noteContent.value;
+  const nameChanged = name !== (note.name || '');
+  const contentChanged = content !== note.content;
+  if (!nameChanged && !contentChanged) {
+    if (force) setMessage('Note saved.', 'success');
+    return;
+  }
+
+  if (name === '') {
+    noteTitle.value = note.name || 'Untitled';
+    setMessage('Note title is required.', 'error');
+    return;
+  }
+  if (content.length > NOTE_CONTENT_MAX) {
+    noteContent.value = note.content;
+    noteContent.readOnly = true;
+    setMessage('Note content is too long.', 'error');
+    return;
+  }
+
+  noteTitle.readOnly = true;
+  noteContent.readOnly = true;
+
+  try {
+    const res = await window.notes.update(note.id, { name, content });
+    if (res.ok) {
+      setMessage('Note saved.', 'success');
+      const refreshed = await window.notes.list();
+      if (refreshed.ok) {
+        notes = refreshed.notes;
+        if (mode === 'notes') renderNotes();
+      }
+    } else {
+      // Revert the edit and report
+      noteTitle.value = note.name || 'Untitled';
+      noteContent.value = note.content;
+      setMessage(res.error || 'Could not save the note.', 'error');
+    }
+  } catch (err) {
+    console.error('Failed to save note:', err);
+    noteTitle.value = note.name || 'Untitled';
+    noteContent.value = note.content;
+    setMessage('Could not save the note.', 'error');
+  }
+}
+
+function wireNoteEditing(): void {
+  noteTitle.addEventListener('focus', () => {
+    noteTitle.readOnly = false;
+    noteTitle.select();
+  });
+  noteTitle.addEventListener('blur', () => void saveEditedNote());
+
+  noteContent.addEventListener('focus', () => {
+    noteContent.readOnly = false;
+  });
+  noteContent.addEventListener('blur', () => void saveEditedNote());
+}
+
+// ---------------------------------------------------------------------------
+// Markdown note editor (toolbar + preview)
+// ---------------------------------------------------------------------------
+
+/** Sets the note detail to edit or preview mode. */
+function setNotePreviewMode(preview: boolean): void {
+  notePreviewMode = preview;
+  renderNoteMode();
+}
+
+/** Applies the current mode to the note detail's controls and panels. */
+function renderNoteMode(): void {
+  const editing = !notePreviewMode;
+  const note = notes.find((n) => n.id === selectedNoteId);
+
+  setShown(noteContent, editing, 'block');
+  setShown(notePreviewEl, !editing, 'block');
+  setShown(noteFormatBar, editing, 'flex');
+
+  const activeTab =
+    'rounded-md px-2.5 py-1 text-xs font-semibold transition bg-brand text-white';
+  const idleTab =
+    'rounded-md px-2.5 py-1 text-xs font-semibold transition text-slate-400 hover:text-slate-200';
+  noteModeEdit.className =
+    'rounded-md px-2.5 py-1 text-xs font-semibold text-white transition bg-brand hover:bg-brand-dark';
+  noteModeEdit.textContent = 'Save';
+  noteModeEdit.title = 'Save note';
+  noteModePreview.className = editing ? idleTab : activeTab;
+  noteModeLabel.textContent = editing ? 'Markdown' : 'Preview';
+
+  if (!editing) {
+    renderNotePreview(note ? note.content : '');
+  }
+}
+
+/** Wires the Save/Preview actions and builds the formatting toolbar. */
+function buildNoteMarkdownTools(): void {
+  noteModeEdit.addEventListener('click', () => {
+    void saveEditedNote(true);
+  });
+  noteModePreview.addEventListener('click', () => {
+    if (notePreviewMode) {
+      setNotePreviewMode(false);
+    } else {
+      noteContent.blur(); // persist any pending edit before previewing
+      setNotePreviewMode(true);
+    }
+  });
+
+  const actions: Array<{ label: string; title: string; run: () => void }> = [
+    { label: 'B', title: 'Bold (**text**)', run: () => applyInlineFormatting('**') },
+    { label: 'I', title: 'Italic (*text*)', run: () => applyInlineFormatting('*') },
+    { label: 'S', title: 'Strikethrough (~~text~~)', run: () => applyInlineFormatting('~~') },
+    { label: '`</>`', title: 'Inline code (`code`)', run: () => applyInlineFormatting('`') },
+    { label: 'H1', title: 'Heading 1 (#)', run: () => applyLinePrefix('# ') },
+    { label: 'H2', title: 'Heading 2 (##)', run: () => applyLinePrefix('## ') },
+    { label: 'H3', title: 'Heading 3 (###)', run: () => applyLinePrefix('### ') },
+    { label: 'List', title: 'Bullet list (-)', run: () => applyLinePrefix('- ') },
+    { label: '1.', title: 'Numbered list (1.)', run: () => applyLinePrefix('1. ') },
+    { label: 'Task', title: 'Task list (- [ ])', run: () => applyLinePrefix('- [ ] ') },
+    { label: 'Quote', title: 'Quote (>)', run: () => applyLinePrefix('> ') },
+    { label: 'Link', title: 'Link ([text](url))', run: () => applyLinkFormatting() },
+  ];
+
+  for (const action of actions) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.title = action.title;
+    btn.setAttribute('aria-label', action.title);
+    btn.textContent = action.label;
+    btn.className =
+      'rounded px-2 py-1 text-xs font-semibold text-slate-300 transition hover:bg-base-600 hover:text-slate-100';
+    btn.addEventListener('click', () => {
+      if (noteContent.readOnly) noteContent.readOnly = false;
+      noteContent.focus();
+      action.run();
+    });
+    noteFormatBar.appendChild(btn);
+  }
+}
+
+/** Current selection in the note content textarea. */
+function noteSelection(): { start: number; end: number } {
+  return { start: noteContent.selectionStart, end: noteContent.selectionEnd };
+}
+
+function setNoteSelection(start: number, end: number): void {
+  noteContent.setSelectionRange(start, end);
+}
+
+/** Wraps / unwraps the selection with a symmetric inline marker. */
+function applyInlineFormatting(marker: string): void {
+  const text = noteContent.value;
+  const { start, end } = noteSelection();
+  const selected = text.slice(start, end);
+
+  if (start === end) {
+    const insert = marker + marker;
+    noteContent.value = text.slice(0, start) + insert + text.slice(end);
+    setNoteSelection(start + marker.length, start + marker.length);
+    return;
+  }
+
+  const wrapped =
+    selected.startsWith(marker) &&
+    selected.endsWith(marker) &&
+    selected.length >= marker.length * 2;
+
+  if (wrapped) {
+    const inner = selected.slice(marker.length, selected.length - marker.length);
+    noteContent.value = text.slice(0, start) + inner + text.slice(end);
+    setNoteSelection(start, start + inner.length);
+  } else {
+    noteContent.value =
+      text.slice(0, start) + marker + selected + marker + text.slice(end);
+    setNoteSelection(start, start + selected.length + marker.length * 2);
+  }
+}
+
+/** Adds/removes a line prefix on every line touched by the selection. */
+function applyLinePrefix(prefix: string): void {
+  const text = noteContent.value;
+  const { start, end } = noteSelection();
+
+  const prevNewline = text.lastIndexOf('\n', start - 1);
+  const lineStart = prevNewline === -1 ? 0 : prevNewline + 1;
+  const nextNewline = text.indexOf('\n', end);
+  const lineEnd = nextNewline === -1 ? text.length : nextNewline;
+
+  const block = text.slice(lineStart, lineEnd);
+  const lines = block.split('\n');
+  const cleanPrefix = prefix.trim();
+  const allHavePrefix = lines.every((l) => l.trimStart().startsWith(cleanPrefix));
+
+  const newLines = lines.map((line) => {
+    if (allHavePrefix) {
+      const trimmed = line.trimStart();
+      if (trimmed.startsWith(cleanPrefix)) {
+        const idx = line.indexOf(cleanPrefix);
+        return line.slice(0, idx) + line.slice(idx + cleanPrefix.length).replace(/^ /, '');
+      }
+      return line;
+    }
+    if (line.startsWith('# ') || line.startsWith('## ') || line.startsWith('### ')) {
+      return prefix + line.replace(/^#+\s*/, '');
+    }
+    return prefix + line;
+  });
+
+  const newBlock = newLines.join('\n');
+  noteContent.value = text.slice(0, lineStart) + newBlock + text.slice(lineEnd);
+  setNoteSelection(lineStart, lineStart + newBlock.length);
+}
+
+/** Inserts a Markdown link, selecting the text or URL as appropriate. */
+function applyLinkFormatting(): void {
+  const text = noteContent.value;
+  const { start, end } = noteSelection();
+
+  if (start === end) {
+    const template = '[link](https://)';
+    noteContent.value = text.slice(0, start) + template + text.slice(end);
+    setNoteSelection(start + 1, start + 5);
+    return;
+  }
+
+  const selected = text.slice(start, end);
+  const wrapped = `[${selected}](https://)`;
+  noteContent.value = text.slice(0, start) + wrapped + text.slice(end);
+  const urlStart = start + selected.length + 3;
+  setNoteSelection(urlStart, urlStart + 8);
+}
+
+/** Renders the note body as Markdown into the preview panel. */
+function renderNotePreview(content: string): void {
+  notePreviewEl.innerHTML = '';
+  if (content.trim() === '') {
+    const empty = document.createElement('p');
+    empty.className = 'text-slate-500 italic';
+    empty.textContent = 'Nothing to preview yet.';
+    notePreviewEl.appendChild(empty);
+    return;
+  }
+
+  const lines = content.split('\n');
+  let inCodeBlock = false;
+  const codeLines: string[] = [];
+
+  const flushCode = () => {
+    if (codeLines.length > 0) {
+      notePreviewEl.appendChild(makePreviewCodeBlock(codeLines.join('\n')));
+      codeLines.length = 0;
+    }
+  };
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+
+    if (line.trim().startsWith('```')) {
+      if (inCodeBlock) {
+        flushCode();
+        inCodeBlock = false;
+      } else {
+        inCodeBlock = true;
+      }
+      continue;
+    }
+    if (inCodeBlock) {
+      codeLines.push(line);
+      continue;
+    }
+
+    if (line.startsWith('# ')) {
+      notePreviewEl.appendChild(
+        makePreviewHeading(line.slice(2), 'text-2xl font-extrabold text-slate-100')
+      );
+    } else if (line.startsWith('## ')) {
+      notePreviewEl.appendChild(
+        makePreviewHeading(line.slice(3), 'text-lg font-bold text-brand-light')
+      );
+    } else if (line.startsWith('### ')) {
+      notePreviewEl.appendChild(
+        makePreviewHeading(line.slice(4), 'text-base font-semibold text-slate-200')
+      );
+    } else if (line.startsWith('> ')) {
+      notePreviewEl.appendChild(makePreviewBlockquote(line.slice(2)));
+    } else if (/^- \[[ xX]\] /.test(line)) {
+      notePreviewEl.appendChild(makePreviewTaskRow(line, index));
+    } else if (line.startsWith('- ') || line.startsWith('* ')) {
+      notePreviewEl.appendChild(makePreviewBullet(line.slice(2)));
+    } else if (/^\d+\.\s+/.test(line)) {
+      const dot = line.indexOf('. ');
+      notePreviewEl.appendChild(
+        makePreviewNumbered(line.slice(0, dot + 2), line.slice(dot + 2))
+      );
+    } else if (line.trim() === '') {
+      const spacer = document.createElement('div');
+      spacer.className = 'h-2';
+      notePreviewEl.appendChild(spacer);
+    } else {
+      const p = document.createElement('p');
+      p.className = 'leading-relaxed';
+      appendInlineMarkdown(p, line);
+      notePreviewEl.appendChild(p);
+    }
+  }
+
+  if (inCodeBlock) flushCode();
+}
+
+function makePreviewHeading(text: string, cls: string): HTMLElement {
+  const el = document.createElement('div');
+  el.className = `mt-1 mb-1 ${cls}`;
+  appendInlineMarkdown(el, text);
+  return el;
+}
+
+function makePreviewBlockquote(text: string): HTMLElement {
+  const el = document.createElement('blockquote');
+  el.className = 'my-1 border-l-2 border-brand pl-3 text-slate-300 italic';
+  appendInlineMarkdown(el, text);
+  return el;
+}
+
+function makePreviewBullet(text: string): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'flex gap-2';
+  const bullet = document.createElement('span');
+  bullet.className = 'font-bold text-brand-light';
+  bullet.textContent = '•';
+  const body = document.createElement('span');
+  appendInlineMarkdown(body, text);
+  row.append(bullet, body);
+  return row;
+}
+
+function makePreviewNumbered(prefix: string, text: string): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'flex gap-2';
+  const num = document.createElement('span');
+  num.className = 'font-semibold text-brand-light';
+  num.textContent = prefix;
+  const body = document.createElement('span');
+  appendInlineMarkdown(body, text);
+  row.append(num, body);
+  return row;
+}
+
+function makePreviewCodeBlock(code: string): HTMLElement {
+  const pre = document.createElement('pre');
+  pre.className = 'my-2 overflow-x-auto rounded-lg border border-base-600 bg-base-900 p-3';
+  const codeEl = document.createElement('code');
+  codeEl.className = 'font-mono text-xs text-slate-200';
+  codeEl.textContent = code;
+  pre.appendChild(codeEl);
+  return pre;
+}
+
+/** A task-list row whose checkbox edits the underlying note content. */
+function makePreviewTaskRow(line: string, lineIndex: number): HTMLElement {
+  const checked = /^- \[[xX]\] /.test(line);
+  const taskText = line.slice(6);
+
+  const row = document.createElement('label');
+  row.className = 'flex cursor-pointer items-center gap-2 py-0.5';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.checked = checked;
+  box.className = 'h-4 w-4 accent-[#6c5ce7]';
+  const text = document.createElement('span');
+  text.className = checked ? 'text-slate-500 line-through' : 'text-slate-200';
+  appendInlineMarkdown(text, taskText);
+  row.append(box, text);
+
+  box.addEventListener('change', () => {
+    const note = notes.find((n) => n.id === selectedNoteId);
+    if (!note) return;
+    const lines = noteContent.value.split('\n');
+    if (lines[lineIndex] === undefined) return;
+    lines[lineIndex] = lines[lineIndex].replace(
+      /^- \[[ xX]\] /,
+      box.checked ? '- [x] ' : '- [ ] '
+    );
+    noteContent.value = lines.join('\n');
+    renderNotePreview(noteContent.value); // optimistic re-render
+    void saveEditedNote();
+  });
+
+  return row;
+}
+
+/** Appends a line's worth of inline Markdown (bold, code, links…) to a node. */
+function appendInlineMarkdown(parent: HTMLElement, text: string): void {
+  const len = text.length;
+  let i = 0;
+  let buffer = '';
+  const flush = () => {
+    if (buffer) {
+      parent.appendChild(document.createTextNode(buffer));
+      buffer = '';
+    }
+  };
+  const pushStyled = (el: HTMLElement) => {
+    flush();
+    parent.appendChild(el);
+  };
+
+  while (i < len) {
+    let consumed = false;
+
+    if (text.startsWith('**', i)) {
+      const end = text.indexOf('**', i + 2);
+      if (end !== -1) {
+        const strong = document.createElement('strong');
+        strong.className = 'font-bold text-slate-100';
+        strong.textContent = text.slice(i + 2, end);
+        pushStyled(strong);
+        i = end + 2;
+        consumed = true;
+      }
+    } else if (text.startsWith('~~', i)) {
+      const end = text.indexOf('~~', i + 2);
+      if (end !== -1) {
+        const strike = document.createElement('span');
+        strike.className = 'line-through text-slate-400';
+        strike.textContent = text.slice(i + 2, end);
+        pushStyled(strike);
+        i = end + 2;
+        consumed = true;
+      }
+    } else if (text.startsWith('`', i)) {
+      const end = text.indexOf('`', i + 1);
+      if (end !== -1) {
+        const code = document.createElement('code');
+        code.className = 'rounded bg-base-900 px-1 py-0.5 font-mono text-xs text-brand-light';
+        code.textContent = text.slice(i + 1, end);
+        pushStyled(code);
+        i = end + 1;
+        consumed = true;
+      }
+    } else if (text[i] === '*') {
+      const end = text.indexOf('*', i + 1);
+      if (end !== -1 && end > i + 1) {
+        const em = document.createElement('em');
+        em.className = 'italic text-slate-200';
+        em.textContent = text.slice(i + 1, end);
+        pushStyled(em);
+        i = end + 1;
+        consumed = true;
+      }
+    } else if (text[i] === '[') {
+      const close = text.indexOf(']', i + 1);
+      if (close !== -1 && close + 1 < len && text[close + 1] === '(') {
+        const closeParen = text.indexOf(')', close + 2);
+        if (closeParen !== -1) {
+          const label = text.slice(i + 1, close);
+          const href = text.slice(close + 2, closeParen);
+          const anchor = document.createElement('a');
+          anchor.href = href;
+          anchor.target = '_blank';
+          anchor.rel = 'noopener noreferrer';
+          anchor.className = 'text-brand-light underline';
+          anchor.textContent = label;
+          anchor.addEventListener('click', (event) => {
+            event.preventDefault();
+            if (href.startsWith('http://') || href.startsWith('https://')) {
+              void window.links.openExternal(href);
+            }
+          });
+          pushStyled(anchor);
+          i = closeParen + 1;
+          consumed = true;
+        }
+      }
+    }
+
+    if (!consumed) {
+      buffer += text[i];
+      i += 1;
+    }
+  }
+  flush();
 }
 
 // ---------------------------------------------------------------------------
@@ -1000,18 +1703,24 @@ newBtn.addEventListener('click', () => {
 });
 
 openBtn.addEventListener('click', () => void openSelectedLink());
-editBtn.addEventListener('click', () => {
+copyUrlBtn.addEventListener('click', () => {
   const link = links.find((l) => l.id === selectedLinkId);
-  if (link) openLinkModal(link);
+  if (!link) return;
+  void copyText(link.url, 'Link address copied.');
 });
 deleteBtn.addEventListener('click', () => {
   const link = links.find((l) => l.id === selectedLinkId);
   if (link) void deleteLink(link);
 });
 
-noteEditBtn.addEventListener('click', () => {
+wireLinkEditing();
+wireNoteEditing();
+buildNoteMarkdownTools();
+
+copyNoteBtn.addEventListener('click', () => {
   const note = notes.find((n) => n.id === selectedNoteId);
-  if (note) openNoteModal(note);
+  if (!note) return;
+  void copyText(note.content, 'Note content copied.');
 });
 noteDeleteBtn.addEventListener('click', () => {
   const note = notes.find((n) => n.id === selectedNoteId);
@@ -1045,6 +1754,23 @@ document.addEventListener('keydown', (e) => {
   } else if (settingsOpen) {
     setSettingsOpen(false);
   }
+});
+
+// ---- Save on quit ----
+
+/** Persists any in-progress inline edit. Safe to call at any time. */
+async function flushPendingEdits(): Promise<void> {
+  await Promise.all([saveEditedLink(), saveEditedNote()]);
+}
+
+// Best-effort flush if the page is ever unloaded directly.
+window.addEventListener('beforeunload', () => {
+  void flushPendingEdits();
+});
+
+// The main process pauses quitting until we confirm the edits are persisted.
+window.app.onFlushRequest(() => {
+  void flushPendingEdits().finally(() => window.app.flushDone());
 });
 
 // ---- Session ----
