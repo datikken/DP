@@ -72,14 +72,14 @@ import com.example.dailyplanner.ui.theme.Slate500
 @Composable
 fun LinksScreen(
     state: AppUiState,
-    onSelect: (Long) -> Unit,
+    onSelect: (String) -> Unit,
     onCreate: () -> Unit,
     onEdit: (Link) -> Unit,
     onDelete: (Link) -> Unit,
-    onCheck: (Long) -> Unit,
+    onCheck: (String) -> Unit,
     onRefreshAll: () -> Unit,
     onTogglePin: (Link) -> Unit,
-    onReorder: (List<Long>) -> Unit,
+    onReorder: (List<String>) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onLogout: () -> Unit,
     onDismissMessage: () -> Unit,
@@ -213,10 +213,10 @@ fun LinksScreen(
 private fun Sidebar(
     state: AppUiState,
     modifier: Modifier = Modifier,
-    onSelect: (Long) -> Unit,
-    onCheck: (Long) -> Unit,
+    onSelect: (String) -> Unit,
+    onCheck: (String) -> Unit,
     onTogglePin: (Link) -> Unit,
-    onReorder: (List<Long>) -> Unit,
+    onReorder: (List<String>) -> Unit,
     onSearchQueryChange: (String) -> Unit
 ) {
     Column(modifier.background(Base800)) {

@@ -22,9 +22,9 @@ const authApi = {
   login: (username: string, password: string): Promise<AuthResult> =>
     ipcRenderer.invoke('auth:login', { username, password }),
   logout: (): Promise<{ ok: true }> => ipcRenderer.invoke('auth:logout'),
-  current: (): Promise<number | null> => ipcRenderer.invoke('auth:current'),
+  current: (): Promise<string | null> => ipcRenderer.invoke('auth:current'),
   /** The remembered session (id + username), or null when signed out. */
-  session: (): Promise<{ id: number; username: string } | null> =>
+  session: (): Promise<{ id: string; username: string } | null> =>
     ipcRenderer.invoke('auth:session'),
   /** Fires when the session is ended from the main process (tray "Log out"). */
   onLoggedOut: (callback: () => void): void => {
@@ -34,21 +34,21 @@ const authApi = {
 
 const linksApi = {
   list: (): Promise<LinkListResult> => ipcRenderer.invoke('link:list'),
-  get: (id: number): Promise<LinkResult> =>
+  get: (id: string): Promise<LinkResult> =>
     ipcRenderer.invoke('link:get', { id }),
   create: (input: LinkCreateInput): Promise<LinkResult> =>
     ipcRenderer.invoke('link:create', { input }),
-  update: (id: number, input: LinkUpdateInput): Promise<LinkResult> =>
+  update: (id: string, input: LinkUpdateInput): Promise<LinkResult> =>
     ipcRenderer.invoke('link:update', { id, input }),
-  remove: (id: number): Promise<LinkDeleteResult> =>
+  remove: (id: string): Promise<LinkDeleteResult> =>
     ipcRenderer.invoke('link:delete', { id }),
-  check: (id: number): Promise<LinkCheckResult> =>
+  check: (id: string): Promise<LinkCheckResult> =>
     ipcRenderer.invoke('link:check', { id }),
   /** Persists a drag-and-drop order; the first `pinnedCount` ids are pinned. */
-  reorder: (orderedIds: number[], pinnedCount: number): Promise<LinkListResult> =>
+  reorder: (orderedIds: string[], pinnedCount: number): Promise<LinkListResult> =>
     ipcRenderer.invoke('link:reorder', { orderedIds, pinnedCount }),
   /** Pins or unpins a single link. */
-  pin: (id: number, pinned: boolean): Promise<LinkResult> =>
+  pin: (id: string, pinned: boolean): Promise<LinkResult> =>
     ipcRenderer.invoke('link:pin', { id, pinned }),
   /** Opens a saved link in the operating system's default browser. */
   openExternal: (url: string): Promise<OpenExternalResult> =>
@@ -57,12 +57,12 @@ const linksApi = {
 
 const notesApi = {
   list: (): Promise<NoteListResult> => ipcRenderer.invoke('note:list'),
-  get: (id: number): Promise<NoteResult> => ipcRenderer.invoke('note:get', { id }),
+  get: (id: string): Promise<NoteResult> => ipcRenderer.invoke('note:get', { id }),
   create: (input: NoteCreateInput): Promise<NoteResult> =>
     ipcRenderer.invoke('note:create', { input }),
-  update: (id: number, input: NoteUpdateInput): Promise<NoteResult> =>
+  update: (id: string, input: NoteUpdateInput): Promise<NoteResult> =>
     ipcRenderer.invoke('note:update', { id, input }),
-  remove: (id: number): Promise<NoteDeleteResult> =>
+  remove: (id: string): Promise<NoteDeleteResult> =>
     ipcRenderer.invoke('note:delete', { id }),
 };
 

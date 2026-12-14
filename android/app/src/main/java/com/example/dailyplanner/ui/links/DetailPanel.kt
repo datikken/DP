@@ -59,7 +59,7 @@ fun DetailPanel(
     modifier: Modifier = Modifier,
     onEdit: (Link) -> Unit,
     onDelete: (Link) -> Unit,
-    onCheck: (Long) -> Unit,
+    onCheck: (String) -> Unit,
     onOpenUrl: (Link) -> Unit,
     onLogout: () -> Unit
 ) {

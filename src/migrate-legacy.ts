@@ -1,4 +1,5 @@
 import { app } from 'electron';
+import { randomUUID } from 'node:crypto';
 
 import * as fs from 'fs';
 import * as os from 'os';
@@ -168,24 +169,23 @@ function applyLegacyData(
     // ---- Users ----
     const findUserByName = target.prepare('SELECT id FROM users WHERE username = ?');
     const insertUser = target.prepare(
-      'INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)'
+      'INSERT INTO users (id, username, password_hash, created_at) VALUES (?, ?, ?, ?)'
     );
-    const lastId = target.prepare('SELECT last_insert_rowid() AS id');
 
     // Legacy id -> new DailyPlanner id, so links can be re-pointed.
-    const idMap = new Map<number, number>();
+    const idMap = new Map<number, string>();
 
     for (const u of data.users) {
-      const existing = findUserByName.get([u.username]) as { id: number } | undefined;
+      const existing = findUserByName.get([u.username]) as { id: string } | undefined;
       if (existing) {
         // Keep the existing account, but still map the legacy id to it so that
         // user's links can be merged in below.
-        idMap.set(u.id, Number(existing.id));
+        idMap.set(u.id, String(existing.id));
         continue;
       }
-      insertUser.run([u.username, u.password_hash, u.created_at]);
-      const row = lastId.get() as { id: number };
-      idMap.set(u.id, Number(row.id));
+      const newId = randomUUID();
+      insertUser.run([newId, u.username, u.password_hash, u.created_at]);
+      idMap.set(u.id, newId);
       usersImported += 1;
     }
 
@@ -196,14 +196,14 @@ function applyLegacyData(
     const maxPosition = target.prepare('SELECT MAX(position) AS m FROM links WHERE user_id = ?');
     const insertLink = target.prepare(
       `INSERT INTO links
-        (user_id, url, name, http_status, last_check, created_at, updated_at, pinned, position)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        (id, user_id, url, name, http_status, last_check, created_at, updated_at, pinned, position)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
 
     // Track the next free position per target user so imported links appear
     // after existing ones without all colliding on the same value.
-    const nextPosition = new Map<number, number>();
-    const nextPosFor = (userId: number): number => {
+    const nextPosition = new Map<string, number>();
+    const nextPosFor = (userId: string): number => {
       if (!nextPosition.has(userId)) {
         const row = maxPosition.get([userId]) as { m: number | null } | undefined;
         nextPosition.set(userId, (row?.m ?? -1) + 1);
@@ -220,6 +220,7 @@ function applyLegacyData(
       if (linkExists.get([targetUserId, l.url, l.name])) continue;
 
       insertLink.run([
+        randomUUID(),
         targetUserId,
         l.url,
         l.name,

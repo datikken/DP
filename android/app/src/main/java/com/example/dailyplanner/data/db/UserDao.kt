@@ -8,11 +8,11 @@ import androidx.room.Query
 interface UserDao {
 
     @Query("SELECT id FROM users WHERE username = :username LIMIT 1")
-    suspend fun findIdByUsername(username: String): Long?
+    suspend fun findIdByUsername(username: String): String?
 
     @Query("SELECT * FROM users WHERE username = :username LIMIT 1")
     suspend fun findByUsername(username: String): UserEntity?
 
     @Insert
-    suspend fun insert(user: UserEntity): Long
+    suspend fun insert(user: UserEntity)
 }

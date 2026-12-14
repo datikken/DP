@@ -21,27 +21,27 @@ declare global {
       register: (username: string, password: string) => Promise<AuthResult>;
       login: (username: string, password: string) => Promise<AuthResult>;
       logout: () => Promise<{ ok: true }>;
-      current: () => Promise<number | null>;
-      session: () => Promise<{ id: number; username: string } | null>;
+      current: () => Promise<string | null>;
+      session: () => Promise<{ id: string; username: string } | null>;
       onLoggedOut: (callback: () => void) => void;
     };
     links: {
       list: () => Promise<LinkListResult>;
-      get: (id: number) => Promise<LinkResult>;
+      get: (id: string) => Promise<LinkResult>;
       create: (input: LinkCreateInput) => Promise<LinkResult>;
-      update: (id: number, input: LinkUpdateInput) => Promise<LinkResult>;
-      remove: (id: number) => Promise<LinkDeleteResult>;
-      check: (id: number) => Promise<LinkCheckResult>;
-      reorder: (orderedIds: number[], pinnedCount: number) => Promise<LinkListResult>;
-      pin: (id: number, pinned: boolean) => Promise<LinkResult>;
+      update: (id: string, input: LinkUpdateInput) => Promise<LinkResult>;
+      remove: (id: string) => Promise<LinkDeleteResult>;
+      check: (id: string) => Promise<LinkCheckResult>;
+      reorder: (orderedIds: string[], pinnedCount: number) => Promise<LinkListResult>;
+      pin: (id: string, pinned: boolean) => Promise<LinkResult>;
       openExternal: (url: string) => Promise<OpenExternalResult>;
     };
     notes: {
       list: () => Promise<NoteListResult>;
-      get: (id: number) => Promise<NoteResult>;
+      get: (id: string) => Promise<NoteResult>;
       create: (input: NoteCreateInput) => Promise<NoteResult>;
-      update: (id: number, input: NoteUpdateInput) => Promise<NoteResult>;
-      remove: (id: number) => Promise<NoteDeleteResult>;
+      update: (id: string, input: NoteUpdateInput) => Promise<NoteResult>;
+      remove: (id: string) => Promise<NoteDeleteResult>;
     };
     settings: {
       exportSql: () => Promise<DatabaseBackupResult>;

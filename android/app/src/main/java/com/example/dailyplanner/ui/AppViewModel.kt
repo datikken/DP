@@ -65,8 +65,8 @@ data class AppUiState(
 
     // Links
     val links: List<Link> = emptyList(),
-    val selectedId: Long? = null,
-    val checkingIds: Set<Long> = emptySet(),
+    val selectedId: String? = null,
+    val checkingIds: Set<String> = emptySet(),
     val refreshingAll: Boolean = false,
     val message: UiMessage? = null,
 
@@ -78,7 +78,7 @@ data class AppUiState(
 
     // Notes
     val notes: List<Note> = emptyList(),
-    val selectedNoteId: Long? = null,
+    val selectedNoteId: String? = null,
     /** Filters notes by title or content. */
     val noteSearchQuery: String = "",
     val noteEditor: NoteEditorState? = null
@@ -127,7 +127,7 @@ enum class AuthMode { LOGIN, REGISTER }
  * including the automatically-derived status fields (kept for editing).
  */
 data class LinkEditorState(
-    val editingId: Long? = null,
+    val editingId: String? = null,
     val url: String = "",
     val name: String = "",
     val httpStatus: String = "",
@@ -143,7 +143,7 @@ data class LinkEditorState(
  * body; mirrors the desktop note form.
  */
 data class NoteEditorState(
-    val editingId: Long? = null,
+    val editingId: String? = null,
     val name: String = "",
     val content: String = "",
     val error: String? = null,
@@ -289,7 +289,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun selectLink(id: Long) {
+    fun selectLink(id: String) {
         _state.update { it.copy(selectedId = id) }
     }
 
@@ -415,7 +415,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Re-checks a single link (shows a spinner while in flight). */
-    fun checkLink(id: Long) {
+    fun checkLink(id: String) {
         val session = _state.value.session ?: return
         if (_state.value.checkingIds.contains(id)) return
 
@@ -467,7 +467,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             var checked = 0
 
             // Checks one link and merges the result into the list.
-            suspend fun checkOne(id: Long) {
+            suspend fun checkOne(id: String) {
                 if (_state.value.links.none { it.id == id }) return // deleted meanwhile
                 _state.update { it.copy(checkingIds = it.checkingIds + id) }
                 runCatching { repository.checkLink(session.userId, id) }
@@ -530,7 +530,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Persists a drag-reorder. `orderedIds` must contain pinned links first.
      * The list is optimistically reordered, then the DB response is trusted.
      */
-    fun persistOrder(orderedIds: List<Long>) {
+    fun persistOrder(orderedIds: List<String>) {
         val session = _state.value.session ?: return
         val current = _state.value.links
         val pinnedCount = current.count { it.pinned }
@@ -590,7 +590,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun selectNote(id: Long) {
+    fun selectNote(id: String) {
         _state.update { it.copy(selectedNoteId = id) }
     }
 
@@ -715,7 +715,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun updateNote(id: Long, name: String, content: String) {
+    fun updateNote(id: String, name: String, content: String) {
         val session = _state.value.session ?: return
         val trimmedName = name.trim()
         if (trimmedName.isEmpty()) return

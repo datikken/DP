@@ -20,13 +20,13 @@ interface NoteDao {
         ORDER BY updated_at DESC, id DESC
         """
     )
-    suspend fun listForUser(userId: Long): List<NoteEntity>
+    suspend fun listForUser(userId: String): List<NoteEntity>
 
     @Query("SELECT * FROM notes WHERE id = :id AND user_id = :userId LIMIT 1")
-    suspend fun getForUser(userId: Long, id: Long): NoteEntity?
+    suspend fun getForUser(userId: String, id: String): NoteEntity?
 
     @Insert
-    suspend fun insert(note: NoteEntity): Long
+    suspend fun insert(note: NoteEntity)
 
     @Query(
         """
@@ -34,8 +34,8 @@ interface NoteDao {
         WHERE id = :id AND user_id = :userId
         """
     )
-    suspend fun update(userId: Long, id: Long, name: String, content: String, now: String): Int
+    suspend fun update(userId: String, id: String, name: String, content: String, now: String): Int
 
     @Query("DELETE FROM notes WHERE id = :id AND user_id = :userId")
-    suspend fun delete(userId: Long, id: Long): Int
+    suspend fun delete(userId: String, id: String): Int
 }

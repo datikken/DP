@@ -60,11 +60,11 @@ let flushResolved = false;
  * This is runtime state; the *remembered* session (so the app can reopen the
  * last account while sitting in the tray) lives in session.json via session.ts.
  */
-let currentUserId: number 
+let currentUserId: string 
 | null = null;
 let currentUsername: string | null = null;
 
-function setCurrentUser(user: { id: number; username: string } | null): void {
+function setCurrentUser(user: { id: string; username: string } | null): void {
   currentUserId = user ? user.id : null;
   currentUsername = user ? user.username : null;
   updateTrayMenu();
@@ -338,12 +338,12 @@ ipcMain.handle('link:list', () => {
   return listLinks(userId);
 });
 
-ipcMain.handle('link:get', (_event, { id }: { id: number }) => {
+ipcMain.handle('link:get', (_event, { id }: { id: string }) => {
   const userId = requireUser();
   if (userId === null) {
     return { ok: false, error: 'Not authenticated.' };
   }
-  return getLink(userId, Number(id));
+  return getLink(userId, id);
 });
 
 ipcMain.handle('link:create', (_event, { input }: { input: LinkCreateInput }) => {
@@ -356,21 +356,21 @@ ipcMain.handle('link:create', (_event, { input }: { input: LinkCreateInput }) =>
 
 ipcMain.handle(
   'link:update',
-  (_event, { id, input }: { id: number; input: LinkUpdateInput }) => {
+  (_event, { id, input }: { id: string; input: LinkUpdateInput }) => {
     const userId = requireUser();
     if (userId === null) {
       return { ok: false, error: 'Not authenticated.' };
     }
-    return updateLink(userId, Number(id), input);
+    return updateLink(userId, id, input);
   }
 );
 
-ipcMain.handle('link:delete', (_event, { id }: { id: number }) => {
+ipcMain.handle('link:delete', (_event, { id }: { id: string }) => {
   const userId = requireUser();
   if (userId === null) {
     return { ok: false, error: 'Not authenticated.' };
   }
-  return deleteLink(userId, Number(id));
+  return deleteLink(userId, id);
 });
 
 /**
@@ -379,7 +379,7 @@ ipcMain.handle('link:delete', (_event, { id }: { id: number }) => {
  */
 ipcMain.handle(
   'link:reorder',
-  (_event, { orderedIds, pinnedCount }: { orderedIds: number[]; pinnedCount: number }) => {
+  (_event, { orderedIds, pinnedCount }: { orderedIds: string[]; pinnedCount: number }) => {
     const userId = requireUser();
     if (userId === null) {
       return { ok: false, error: 'Not authenticated.' };
@@ -389,7 +389,7 @@ ipcMain.handle(
     }
     return reorderLinks(
       userId,
-      orderedIds.map((id) => Number(id)),
+      orderedIds,
       Number(pinnedCount)
     );
   }
@@ -397,22 +397,22 @@ ipcMain.handle(
 
 ipcMain.handle(
   'link:pin',
-  (_event, { id, pinned }: { id: number; pinned: boolean }) => {
+  (_event, { id, pinned }: { id: string; pinned: boolean }) => {
     const userId = requireUser();
     if (userId === null) {
       return { ok: false, error: 'Not authenticated.' };
     }
-    return setLinkPinned(userId, Number(id), Boolean(pinned));
+    return setLinkPinned(userId, id, Boolean(pinned));
   }
 );
 
-ipcMain.handle('link:check', async (_event, { id }: { id: number }): Promise<LinkCheckResult> => {
+ipcMain.handle('link:check', async (_event, { id }: { id: string }): Promise<LinkCheckResult> => {
   const userId = requireUser();
   if (userId === null) {
     return { ok: false, error: 'Not authenticated.' };
   }
 
-  const linkId = Number(id);
+  const linkId = id;
   const existing = getLink(userId, linkId);
   if (!existing.ok) {
     return existing;
@@ -460,12 +460,12 @@ ipcMain.handle('note:list', () => {
   return listNotes(userId);
 });
 
-ipcMain.handle('note:get', (_event, { id }: { id: number }) => {
+ipcMain.handle('note:get', (_event, { id }: { id: string }) => {
   const userId = requireUser();
   if (userId === null) {
     return { ok: false, error: 'Not authenticated.' };
   }
-  return getNote(userId, Number(id));
+  return getNote(userId, id);
 });
 
 ipcMain.handle('note:create', (_event, { input }: { input: NoteCreateInput }) => {
@@ -482,25 +482,25 @@ ipcMain.handle('note:create', (_event, { input }: { input: NoteCreateInput }) =>
 
 ipcMain.handle(
   'note:update',
-  (_event, { id, input }: { id: number; input: NoteUpdateInput }) => {
+  (_event, { id, input }: { id: string; input: NoteUpdateInput }) => {
     const userId = requireUser();
     if (userId === null) {
       return { ok: false, error: 'Not authenticated.' };
     }
     try {
-      return updateNote(userId, Number(id), input);
+      return updateNote(userId, id, input);
     } catch (err) {
       return { ok: false, error: `Could not save the note: ${String(err)}` };
     }
   }
 );
 
-ipcMain.handle('note:delete', (_event, { id }: { id: number }) => {
+ipcMain.handle('note:delete', (_event, { id }: { id: string }) => {
   const userId = requireUser();
   if (userId === null) {
     return { ok: false, error: 'Not authenticated.' };
   }
-  return deleteNote(userId, Number(id));
+  return deleteNote(userId, id);
 });
 
 ipcMain.handle('clipboard:writeText', (_event, { text }: { text: string }) => {

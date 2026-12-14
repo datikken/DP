@@ -56,10 +56,10 @@ import com.example.dailyplanner.ui.theme.Slate500
 fun SidebarList(
     state: AppUiState,
     modifier: Modifier = Modifier,
-    onSelect: (Long) -> Unit,
-    onCheck: (Long) -> Unit,
+    onSelect: (String) -> Unit,
+    onCheck: (String) -> Unit,
     onTogglePin: (Link) -> Unit,
-    onReorder: (List<Long>) -> Unit
+    onReorder: (List<String>) -> Unit
 ) {
     // Group the *visible* (search-filtered) links for display.
     val visible = state.visibleLinks
@@ -68,7 +68,7 @@ fun SidebarList(
     val listState = rememberLazyListState()
     val density = LocalDensity.current
 
-    var draggingId by remember { mutableStateOf<Long?>(null) }
+    var draggingId by remember { mutableStateOf<String?>(null) }
     var dragOffset by remember { mutableStateOf(0f) }
 
     fun commitDrop() {
@@ -157,13 +157,13 @@ fun SidebarList(
 private fun androidx.compose.foundation.lazy.LazyListScope.groupRows(
     group: List<Link>,
     state: AppUiState,
-    draggingId: Long?,
+    draggingId: String?,
     dragOffset: Float,
-    onStartDrag: (Long) -> Unit,
+    onStartDrag: (String) -> Unit,
     onDrag: (Float) -> Unit,
     onEndDrag: () -> Unit,
-    onSelect: (Long) -> Unit,
-    onCheck: (Long) -> Unit,
+    onSelect: (String) -> Unit,
+    onCheck: (String) -> Unit,
     onTogglePin: (Link) -> Unit
 ) {
     itemsIndexed(group, key = { _, link -> link.id }) { _, link ->

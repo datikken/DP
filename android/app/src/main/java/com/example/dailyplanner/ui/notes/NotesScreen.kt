@@ -76,8 +76,8 @@ import com.example.dailyplanner.ui.theme.Slate500
 @Composable
 fun NotesScreen(
     state: AppUiState,
-    onSelect: (Long) -> Unit,
-    onUpdateNote: (Long, String, String) -> Unit,
+    onSelect: (String) -> Unit,
+    onUpdateNote: (String, String, String) -> Unit,
     onDelete: (Note) -> Unit,
     onSearchQueryChange: (String) -> Unit
 ) {
@@ -135,7 +135,7 @@ fun NotesScreen(
 private fun NoteList(
     state: AppUiState,
     modifier: Modifier = Modifier,
-    onSelect: (Long) -> Unit,
+    onSelect: (String) -> Unit,
     onSearchQueryChange: (String) -> Unit
 ) {
     Column(modifier.background(Base800)) {
@@ -223,7 +223,7 @@ private fun NoteRow(note: Note, selected: Boolean, onClick: () -> Unit) {
 private fun NoteDetail(
     note: Note?,
     modifier: Modifier = Modifier,
-    onUpdateNote: (Long, String, String) -> Unit,
+    onUpdateNote: (String, String, String) -> Unit,
     onDelete: (Note) -> Unit
 ) {
     Box(modifier.background(Base800).padding(16.dp)) {

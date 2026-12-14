@@ -46,19 +46,19 @@ let settingsOpen = false;
 
 // Links state
 let links: Link[] = [];
-let selectedLinkId: number | null = null;
+let selectedLinkId: string | null = null;
 let linkSearch = '';
 /** Links whose HTTP check is currently in flight. */
-const checkingIds = new Set<number>();
+const checkingIds = new Set<string>();
 let refreshingAll = false;
 
 /** Drag-and-drop reorder state for the links sidebar. */
-let draggingLinkId: number | null = null;
+let draggingLinkId: string | null = null;
 let draggingGroup: 'pinned' | 'unpinned' | null = null;
 
 // Notes state
 let notes: Note[] = [];
-let selectedNoteId: number | null = null;
+let selectedNoteId: string | null = null;
 let noteSearch = '';
 /** Whether the note detail shows the rendered Markdown preview. */
 let notePreviewMode = false;
@@ -489,7 +489,7 @@ function clearDragIndicators(): void {
 }
 
 /** Persists a drop: rebuilds the dragged link's group order and reorders. */
-async function handleLinkDrop(targetId: number, before: boolean): Promise<void> {
+async function handleLinkDrop(targetId: string, before: boolean): Promise<void> {
   const draggedId = draggingLinkId;
   const group = draggingGroup;
   draggingLinkId = null;
@@ -1335,7 +1335,7 @@ async function loadLinks(): Promise<void> {
   else itemCount.textContent = String(links.length);
 }
 
-function selectLink(id: number): void {
+function selectLink(id: string): void {
   selectedLinkId = id;
   renderLinkDetail();
   renderLinksSidebar();
@@ -1364,7 +1364,7 @@ function replaceLink(updated: Link): void {
   renderLinks();
 }
 
-async function checkLink(id: number): Promise<void> {
+async function checkLink(id: string): Promise<void> {
   if (checkingIds.has(id)) return;
 
   checkingIds.add(id);
@@ -1407,7 +1407,7 @@ async function refreshAllLinks(): Promise<void> {
   const ids = links.map((l) => l.id);
   let checked = 0;
 
-  const checkOne = async (id: number): Promise<void> => {
+  const checkOne = async (id: string): Promise<void> => {
     if (!links.some((l) => l.id === id)) return;
     checkingIds.add(id);
     renderLinks();
@@ -1488,7 +1488,7 @@ async function handleLinkSubmit(e: Event): Promise<void> {
 
   saveBtn.disabled = true;
   try {
-    const editingId = linkIdInput.value ? Number(linkIdInput.value) : null;
+    const editingId = linkIdInput.value ? linkIdInput.value : null;
     let res;
     if (editingId !== null) {
       const input: LinkUpdateInput = {
@@ -1558,7 +1558,7 @@ async function loadNotes(): Promise<void> {
   else itemCount.textContent = String(notes.length);
 }
 
-function selectNote(id: number): void {
+function selectNote(id: string): void {
   selectedNoteId = id;
   renderNotesSidebar();
   renderNoteDetail();
@@ -1607,7 +1607,7 @@ async function handleNoteSubmit(e: Event): Promise<void> {
 
   noteSaveBtn.disabled = true;
   try {
-    const editingId = noteIdInput.value ? Number(noteIdInput.value) : null;
+    const editingId = noteIdInput.value ? noteIdInput.value : null;
     let res;
     if (editingId !== null) {
       const input: NoteUpdateInput = { name, content };

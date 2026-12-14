@@ -6,10 +6,11 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import java.util.UUID
 
 @Database(
     entities = [UserEntity::class, LinkEntity::class, NoteEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -34,7 +35,8 @@ abstract class AppDatabase : RoomDatabase() {
                 //  v2: url_short nullable, added pinned + position
                 //  v3: url_short renamed to name
                 //  v4: added the notes table
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                //  v5: primary keys become UUID v4 strings
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
     }
 }
@@ -122,6 +124,179 @@ private val MIGRATION_3_4 = object : Migration(3, 4) {
         db.execSQL(
             "CREATE INDEX IF NOT EXISTS index_notes_user_id_updated_at ON notes(user_id, updated_at)"
         )
+    }
+}
+
+/**
+ * v4 -> v5: convert every primary key (and the `user_id` foreign keys that
+ * reference them) from auto-increment integers to UUID v4 strings.
+ *
+ * SQLite cannot change a column's type in place, so all three tables are
+ * rebuilt: each row is read, assigned a freshly generated UUID, and re-inserted
+ * while preserving the user_id -> id relationships.
+ */
+private val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // Read the existing rows before dropping anything.
+        val users = mutableListOf<Array<Any?>>()
+        db.query("SELECT id, username, password_hash, created_at FROM users").use { cursor ->
+            while (cursor.moveToNext()) {
+                users.add(
+                    arrayOf(
+                        cursor.getLong(0),
+                        cursor.getString(1),
+                        cursor.getString(2),
+                        cursor.getString(3)
+                    )
+                )
+            }
+        }
+
+        val links = mutableListOf<Array<Any?>>()
+        db.query(
+            "SELECT id, user_id, url, name, http_status, last_check, created_at, updated_at, pinned, position FROM links"
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                links.add(
+                    arrayOf(
+                        cursor.getLong(0),
+                        cursor.getLong(1),
+                        cursor.getString(2),
+                        if (cursor.isNull(3)) null else cursor.getString(3),
+                        if (cursor.isNull(4)) null else cursor.getInt(4),
+                        if (cursor.isNull(5)) null else cursor.getString(5),
+                        cursor.getString(6),
+                        cursor.getString(7),
+                        cursor.getInt(8),
+                        cursor.getInt(9)
+                    )
+                )
+            }
+        }
+
+        val notes = mutableListOf<Array<Any?>>()
+        db.query(
+            "SELECT id, user_id, name, content, created_at, updated_at FROM notes"
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                notes.add(
+                    arrayOf(
+                        cursor.getLong(0),
+                        cursor.getLong(1),
+                        cursor.getString(2),
+                        cursor.getString(3),
+                        cursor.getString(4),
+                        cursor.getString(5)
+                    )
+                )
+            }
+        }
+
+        db.execSQL("PRAGMA foreign_keys = OFF")
+        try {
+            db.execSQL("DROP TABLE IF EXISTS notes")
+            db.execSQL("DROP TABLE IF EXISTS links")
+            db.execSQL("DROP TABLE IF EXISTS users")
+
+            db.execSQL(
+                """
+                CREATE TABLE users (
+                  id TEXT PRIMARY KEY NOT NULL,
+                  username TEXT NOT NULL,
+                  password_hash TEXT NOT NULL,
+                  created_at TEXT NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE links (
+                  id TEXT PRIMARY KEY NOT NULL,
+                  user_id TEXT NOT NULL,
+                  url TEXT NOT NULL,
+                  name TEXT,
+                  http_status INTEGER,
+                  last_check TEXT,
+                  created_at TEXT NOT NULL,
+                  updated_at TEXT NOT NULL,
+                  pinned INTEGER NOT NULL,
+                  position INTEGER NOT NULL,
+                  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE notes (
+                  id TEXT PRIMARY KEY NOT NULL,
+                  user_id TEXT NOT NULL,
+                  name TEXT NOT NULL,
+                  content TEXT NOT NULL,
+                  created_at TEXT NOT NULL,
+                  updated_at TEXT NOT NULL,
+                  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+
+            val userIdMap = mutableMapOf<Long, String>()
+            for (user in users) {
+                userIdMap[user[0] as Long] = UUID.randomUUID().toString()
+            }
+
+            for (user in users) {
+                db.execSQL(
+                    "INSERT INTO users (id, username, password_hash, created_at) VALUES (?, ?, ?, ?)",
+                    arrayOf(userIdMap[user[0] as Long], user[1], user[2], user[3])
+                )
+            }
+
+            for (link in links) {
+                val newUserId = userIdMap[link[1] as Long] ?: continue
+                db.execSQL(
+                    "INSERT INTO links (id, user_id, url, name, http_status, last_check, created_at, updated_at, pinned, position) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    arrayOf(
+                        UUID.randomUUID().toString(),
+                        newUserId,
+                        link[2],
+                        link[3],
+                        link[4],
+                        link[5],
+                        link[6],
+                        link[7],
+                        link[8],
+                        link[9]
+                    )
+                )
+            }
+
+            for (note in notes) {
+                val newUserId = userIdMap[note[1] as Long] ?: continue
+                db.execSQL(
+                    "INSERT INTO notes (id, user_id, name, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    arrayOf(
+                        UUID.randomUUID().toString(),
+                        newUserId,
+                        note[2],
+                        note[3],
+                        note[4],
+                        note[5]
+                    )
+                )
+            }
+
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_links_user_id ON links(user_id)")
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_links_user_id_pinned_position ON links(user_id, pinned, position)"
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_notes_user_id ON notes(user_id)")
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_notes_user_id_updated_at ON notes(user_id, updated_at)"
+            )
+        } finally {
+            db.execSQL("PRAGMA foreign_keys = ON")
+        }
     }
 }
 

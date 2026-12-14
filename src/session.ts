@@ -11,7 +11,7 @@ import * as path from 'path';
  * "Log out" clears it.
  */
 export interface StoredSession {
-  userId: number;
+  userId: string;
   username: string;
 }
 
@@ -28,7 +28,7 @@ function readFile(): SessionFile {
     const raw = fs.readFileSync(sessionPath(), 'utf8');
     const parsed = JSON.parse(raw) as Partial<SessionFile> | null;
     const last = parsed?.lastSession ?? null;
-    if (!last || typeof last.userId !== 'number' || typeof last.username !== 'string') {
+    if (!last || typeof last.userId !== 'string' || typeof last.username !== 'string') {
       return { lastSession: null };
     }
     return { lastSession: { userId: last.userId, username: last.username } };

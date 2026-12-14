@@ -1,4 +1,5 @@
 import { app } from 'electron';
+import { randomUUID } from 'node:crypto';
 
 import * as fs from 'fs';
 import * as path from 'path';
@@ -25,7 +26,7 @@ import { validateUrl } from './validation';
 let db: Database | null = null;
 
 interface UserRow {
-  id: number;
+  id: string;
   username: string;
   password_hash: string;
 }
@@ -49,15 +50,15 @@ export function initDatabase(): Database {
     PRAGMA foreign_keys = ON;
 
     CREATE TABLE IF NOT EXISTS users (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT PRIMARY KEY,
       username TEXT UNIQUE NOT NULL,
       password_hash TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
         CREATE TABLE IF NOT EXISTS links (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id INTEGER NOT NULL,
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
       url TEXT NOT NULL,
       name TEXT,
       http_status INTEGER,
@@ -70,8 +71,8 @@ export function initDatabase(): Database {
         CREATE INDEX IF NOT EXISTS idx_links_user_id ON links(user_id);
 
     CREATE TABLE IF NOT EXISTS notes (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id INTEGER NOT NULL,
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
       name TEXT NOT NULL,
       content TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -86,6 +87,7 @@ export function initDatabase(): Database {
   migrateLinksUrlShortNullable();
   migrateLinksPinnedAndPosition();
   migrateLinksRenameShortUrlToName();
+  migrateToUuidPrimaryKeys();
 
   return db;
 }
@@ -224,6 +226,172 @@ function migrateLinksPinnedAndPosition(): void {
     }
 
     database.exec('CREATE INDEX IF NOT EXISTS idx_links_user_order ON links(user_id, pinned, position)');
+  }
+}
+
+/**
+ * Converts every primary key (and the user_id foreign keys that reference them)
+ * from auto-increment integers to UUID v4 strings.
+ *
+ * Older databases used `id INTEGER PRIMARY KEY AUTOINCREMENT`. SQLite cannot
+ * change a column's type in place, so all three tables are rebuilt once: every
+ * row is read, given a freshly generated UUID id, and re-inserted while keeping
+ * the user_id -> id relationships intact. Runs after the other migrations, so
+ * the schema is always in its latest shape (name, pinned, position, notes)
+ * before the rebuild.
+ */
+function migrateToUuidPrimaryKeys(): void {
+  const database = getDb();
+  const columns = database
+    .prepare('PRAGMA table_info(users)')
+    .all() as unknown as Array<{ name: string; type: string }>;
+  const idColumn = columns.find((c) => c.name === 'id');
+  if (!idColumn || idColumn.type.toUpperCase().includes('TEXT')) {
+    return; // already migrated (or table absent)
+  }
+
+  const users = database
+    .prepare('SELECT id, username, password_hash, created_at FROM users')
+    .all() as unknown as Array<{
+    id: number;
+    username: string;
+    password_hash: string;
+    created_at: string;
+  }>;
+  const links = database
+    .prepare(
+      'SELECT id, user_id, url, name, http_status, last_check, created_at, updated_at, pinned, position FROM links'
+    )
+    .all() as unknown as Array<{
+    id: number;
+    user_id: number;
+    url: string;
+    name: string | null;
+    http_status: number | null;
+    last_check: string | null;
+    created_at: string;
+    updated_at: string;
+    pinned: number;
+    position: number;
+  }>;
+  const notes = database
+    .prepare('SELECT id, user_id, name, content, created_at, updated_at FROM notes')
+    .all() as unknown as Array<{
+    id: number;
+    user_id: number;
+    name: string;
+    content: string;
+    created_at: string;
+    updated_at: string;
+  }>;
+
+  // Old integer id -> new UUID id, so links/notes can be re-pointed.
+  const userIdMap = new Map<number, string>();
+  for (const user of users) {
+    userIdMap.set(Number(user.id), randomUUID());
+  }
+
+  database.exec('PRAGMA foreign_keys = OFF; BEGIN TRANSACTION;');
+  try {
+    database.exec(`
+      DROP TABLE IF EXISTS notes;
+      DROP TABLE IF EXISTS links;
+      DROP TABLE IF EXISTS users;
+
+      CREATE TABLE users (
+        id TEXT PRIMARY KEY,
+        username TEXT UNIQUE NOT NULL,
+        password_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+
+      CREATE TABLE links (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        url TEXT NOT NULL,
+        name TEXT,
+        http_status INTEGER,
+        last_check TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        pinned INTEGER NOT NULL DEFAULT 0,
+        position INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE notes (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        content TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+    `);
+
+    const insertUser = database.prepare(
+      'INSERT INTO users (id, username, password_hash, created_at) VALUES (?, ?, ?, ?)'
+    );
+    for (const user of users) {
+      insertUser.run([
+        userIdMap.get(Number(user.id))!,
+        user.username,
+        user.password_hash,
+        user.created_at,
+      ]);
+    }
+
+    const insertLink = database.prepare(
+      `INSERT INTO links
+        (id, user_id, url, name, http_status, last_check, created_at, updated_at, pinned, position)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const link of links) {
+      const newUserId = userIdMap.get(Number(link.user_id));
+      if (newUserId === undefined) continue; // orphaned link, drop it
+      insertLink.run([
+        randomUUID(),
+        newUserId,
+        link.url,
+        link.name,
+        link.http_status,
+        link.last_check,
+        link.created_at,
+        link.updated_at,
+        link.pinned ?? 0,
+        link.position ?? 0,
+      ]);
+    }
+
+    const insertNote = database.prepare(
+      'INSERT INTO notes (id, user_id, name, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+    );
+    for (const note of notes) {
+      const newUserId = userIdMap.get(Number(note.user_id));
+      if (newUserId === undefined) continue; // orphaned note, drop it
+      insertNote.run([
+        randomUUID(),
+        newUserId,
+        note.name,
+        note.content,
+        note.created_at,
+        note.updated_at,
+      ]);
+    }
+
+    database.exec(`
+      CREATE INDEX IF NOT EXISTS idx_links_user_id ON links(user_id);
+      CREATE INDEX IF NOT EXISTS idx_links_user_order ON links(user_id, pinned, position);
+      CREATE INDEX IF NOT EXISTS idx_notes_user_id ON notes(user_id);
+      CREATE INDEX IF NOT EXISTS idx_notes_user_updated ON notes(user_id, updated_at DESC);
+    `);
+    database.exec('COMMIT;');
+  } catch (err) {
+    if (database.inTransaction) database.exec('ROLLBACK;');
+    throw err;
+  } finally {
+    database.exec('PRAGMA foreign_keys = ON;');
   }
 }
 
@@ -501,11 +669,11 @@ export function importDatabaseSql(sql: string): void {
   }
 }
 
-export function findUserByUsername(username: string): { id: number; username: string } | null {
+export function findUserByUsername(username: string): { id: string; username: string } | null {
   const row = getDb()
     .prepare('SELECT id, username FROM users WHERE username = ?')
-    .get([username]) as { id: number; username: string } | null;
-  return row ? { id: Number(row.id), username: row.username } : null;
+    .get([username]) as { id: string; username: string } | null;
+  return row ? { id: String(row.id), username: row.username } : null;
 }
 
 // ---- Authentication ----
@@ -532,11 +700,12 @@ export function registerUser(username: string, password: string): AuthResult {
   }
 
   const hash = bcrypt.hashSync(String(password), 10);
-  const info = database
-    .prepare('INSERT INTO users (username, password_hash) VALUES (?, ?)')
-    .run([trimmed, hash]);
+  const id = randomUUID();
+  database
+    .prepare('INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)')
+    .run([id, trimmed, hash]);
 
-  return { ok: true, user: { id: Number(info.lastInsertRowid), username: trimmed } };
+  return { ok: true, user: { id, username: trimmed } };
 }
 
 export function loginUser(username: string, password: string): AuthResult {
@@ -576,7 +745,7 @@ function normalizeNullableText(value: string | null | undefined): string | null 
   return trimmed === '' ? null : trimmed;
 }
 
-export function listLinks(userId: number): LinkListResult {
+export function listLinks(userId: string): LinkListResult {
   const database = getDb();
   const rows = database
     .prepare(`SELECT ${LINK_COLUMNS} FROM links WHERE user_id = ? ORDER BY ${LINK_ORDER}`)
@@ -597,22 +766,22 @@ export function listLinks(userId: number): LinkListResult {
  * completely or not at all.
  */
 export function reorderLinks(
-  userId: number,
-  orderedIds: number[],
+  userId: string,
+  orderedIds: string[],
   pinnedCount: number
 ): LinkListResult {
   const database = getDb();
 
   const owned = database
     .prepare('SELECT id FROM links WHERE user_id = ?')
-    .all([userId]) as unknown as Array<{ id: number }>;
+    .all([userId]) as unknown as Array<{ id: string }>;
   const ownedIds = new Set(owned.map((r) => r.id));
 
   // Reject anything that does not describe exactly this user's links.
   if (orderedIds.length !== ownedIds.size) {
     return { ok: false, error: 'Order does not match the number of stored links.' };
   }
-  const seen = new Set<number>();
+  const seen = new Set<string>();
   for (const id of orderedIds) {
     if (!ownedIds.has(id) || seen.has(id)) {
       return { ok: false, error: 'Order contains an unknown or duplicate link.' };
@@ -649,8 +818,8 @@ export function reorderLinks(
  * group. Positions of all links are then normalised to stay consecutive.
  */
 export function setLinkPinned(
-  userId: number,
-  id: number,
+  userId: string,
+  id: string,
   pinned: boolean
 ): LinkResult {
   const existing = getLink(userId, id);
@@ -678,11 +847,11 @@ export function setLinkPinned(
  * Rewrites every position for a user as 0..n-1 in the current display order,
  * keeping the two groups (pinned first) contiguous.
  */
-function normalisePositions(userId: number): void {
+function normalisePositions(userId: string): void {
   const database = getDb();
   const rows = database
     .prepare(`SELECT id FROM links WHERE user_id = ? ORDER BY ${LINK_ORDER}`)
-    .all([userId]) as unknown as Array<{ id: number }>;
+    .all([userId]) as unknown as Array<{ id: string }>;
 
   const statement = database.prepare(
     'UPDATE links SET position = ? WHERE id = ? AND user_id = ?'
@@ -691,7 +860,7 @@ function normalisePositions(userId: number): void {
 }
 
 /** Next free position for a new link, keeping it at the end of its group. */
-function nextPosition(userId: number): number {
+function nextPosition(userId: string): number {
   const database = getDb();
   const row = database
     .prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM links WHERE user_id = ?')
@@ -699,7 +868,7 @@ function nextPosition(userId: number): number {
   return Number(row.next);
 }
 
-export function getLink(userId: number, id: number): LinkResult {
+export function getLink(userId: string, id: string): LinkResult {
   const database = getDb();
   const row = database
     .prepare(`SELECT ${LINK_COLUMNS} FROM links WHERE id = ? AND user_id = ?`)
@@ -710,7 +879,7 @@ export function getLink(userId: number, id: number): LinkResult {
   return { ok: true, link: row };
 }
 
-export function createLink(userId: number, input: LinkCreateInput): LinkResult {
+export function createLink(userId: string, input: LinkCreateInput): LinkResult {
   // Validate the URL before touching the database.
   const validation = validateUrl(input?.url);
   if (!validation.ok) {
@@ -721,17 +890,17 @@ export function createLink(userId: number, input: LinkCreateInput): LinkResult {
   const name = normalizeNullableText(input?.name);
 
   const database = getDb();
-  const info = database
-    .prepare('INSERT INTO links (user_id, url, name, position) VALUES (?, ?, ?, ?)')
-    .run([userId, url, name, nextPosition(userId)]);
+  const id = randomUUID();
+  database
+    .prepare('INSERT INTO links (id, user_id, url, name, position) VALUES (?, ?, ?, ?, ?)')
+    .run([id, userId, url, name, nextPosition(userId)]);
 
-  const id = Number(info.lastInsertRowid);
   return getLink(userId, id);
 }
 
 export function updateLink(
-  userId: number,
-  id: number,
+  userId: string,
+  id: string,
   input: LinkUpdateInput
 ): LinkResult {
   const existing = getLink(userId, id);
@@ -768,8 +937,8 @@ export function updateLink(
  * sets last_check to the current time. Scoped to the owning user.
  */
 export function recordLinkCheck(
-  userId: number,
-  id: number,
+  userId: string,
+  id: string,
   httpStatus: number | null
 ): LinkResult {
   const database = getDb();
@@ -791,7 +960,7 @@ export function recordLinkCheck(
  * Updates only last_check for a link, leaving http_status untouched. Used when
  * an attempt failed for network reasons and we have no new status to record.
  */
-export function touchLastCheck(userId: number, id: number): void {
+export function touchLastCheck(userId: string, id: string): void {
   const database = getDb();
   database
     .prepare(
@@ -801,7 +970,7 @@ export function touchLastCheck(userId: number, id: number): void {
     .run([id, userId]);
 }
 
-export function deleteLink(userId: number, id: number): LinkDeleteResult {
+export function deleteLink(userId: string, id: string): LinkDeleteResult {
   const database = getDb();
   const info = database
     .prepare('DELETE FROM links WHERE id = ? AND user_id = ?')
@@ -852,7 +1021,7 @@ function validateNoteFields(input: { name?: unknown; content?: unknown }): NoteF
   return { ok: true, name, content };
 }
 
-export function listNotes(userId: number): NoteListResult {
+export function listNotes(userId: string): NoteListResult {
   const database = getDb();
   const rows = database
     .prepare(`SELECT ${NOTE_COLUMNS} FROM notes WHERE user_id = ? ORDER BY ${NOTE_ORDER}`)
@@ -860,7 +1029,7 @@ export function listNotes(userId: number): NoteListResult {
   return { ok: true, notes: rows };
 }
 
-export function getNote(userId: number, id: number): NoteResult {
+export function getNote(userId: string, id: string): NoteResult {
   const database = getDb();
   const row = database
     .prepare(`SELECT ${NOTE_COLUMNS} FROM notes WHERE id = ? AND user_id = ?`)
@@ -871,23 +1040,24 @@ export function getNote(userId: number, id: number): NoteResult {
   return { ok: true, note: row };
 }
 
-export function createNote(userId: number, input: NoteCreateInput): NoteResult {
+export function createNote(userId: string, input: NoteCreateInput): NoteResult {
   const fields = validateNoteFields(input);
   if (!fields.ok) {
     return { ok: false, error: fields.error };
   }
 
   const database = getDb();
-  const info = database
-    .prepare('INSERT INTO notes (user_id, name, content) VALUES (?, ?, ?)')
-    .run([userId, fields.name, fields.content]);
+  const id = randomUUID();
+  database
+    .prepare('INSERT INTO notes (id, user_id, name, content) VALUES (?, ?, ?, ?)')
+    .run([id, userId, fields.name, fields.content]);
 
-  return getNote(userId, Number(info.lastInsertRowid));
+  return getNote(userId, id);
 }
 
 export function updateNote(
-  userId: number,
-  id: number,
+  userId: string,
+  id: string,
   input: NoteUpdateInput
 ): NoteResult {
   const existing = getNote(userId, id);
@@ -912,7 +1082,7 @@ export function updateNote(
   return getNote(userId, id);
 }
 
-export function deleteNote(userId: number, id: number): NoteDeleteResult {
+export function deleteNote(userId: string, id: string): NoteDeleteResult {
   const database = getDb();
   const info = database
     .prepare('DELETE FROM notes WHERE id = ? AND user_id = ?')

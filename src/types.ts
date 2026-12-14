@@ -1,5 +1,5 @@
 export interface AuthUser {
-  id: number;
+  id: string;
   username: string;
 }
 
@@ -8,8 +8,8 @@ export type AuthResult =
   | { ok: false; error: string };
 
 export interface Link {
-  id: number;
-  user_id: number;
+  id: string;
+  user_id: string;
   url: string;
   /** Display name for the link; null when the user gave none. */
   name: string | null;
@@ -63,7 +63,7 @@ export type LinkCheckResult =
   | { ok: false; error: string };
 
 export type LinkDeleteResult =
-  | { ok: true; id: number }
+  | { ok: true; id: string }
   | { ok: false; error: string };
 
 /** Result of asking the OS to open a link in the default browser. */
@@ -83,8 +83,8 @@ export type DatabaseBackupResult =
  * `name` is the title (required), `content` the body.
  */
 export interface Note {
-  id: number;
-  user_id: number;
+  id: string;
+  user_id: string;
   /** Note title. Required, at most NOTE_NAME_MAX chars. */
   name: string;
   /** Note body: long free-form text; empty string when the note is blank. */
@@ -114,7 +114,7 @@ export type NoteListResult =
   | { ok: false; error: string };
 
 export type NoteDeleteResult =
-  | { ok: true; id: number }
+  | { ok: true; id: string }
   | { ok: false; error: string };
 
 /** Maximum length of a note title. */

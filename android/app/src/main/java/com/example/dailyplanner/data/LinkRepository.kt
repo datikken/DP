@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 /**
  * Business logic for authentication and link CRUD, ported from the original
@@ -50,8 +51,10 @@ class LinkRepository(
             }
 
             val hash = BCrypt.withDefaults().hashToString(10, password.toCharArray())
-            val id = userDao.insert(
+            val id = UUID.randomUUID().toString()
+            userDao.insert(
                 UserEntity(
+                    id = id,
                     username = trimmed,
                     passwordHash = hash,
                     createdAt = now()
@@ -81,20 +84,20 @@ class LinkRepository(
 
     // ---- Link CRUD (all scoped to the owning user) ----
 
-    suspend fun listLinks(userId: Long): LinkListResult =
+    suspend fun listLinks(userId: String): LinkListResult =
         withContext(Dispatchers.IO) {
             val rows = linkDao.listForUser(userId).map { it.toDomain() }
             LinkListResult.Success(rows)
         }
 
-    suspend fun getLink(userId: Long, id: Long): LinkResult =
+    suspend fun getLink(userId: String, id: String): LinkResult =
         withContext(Dispatchers.IO) {
             val row = linkDao.getForUser(userId, id)
                 ?: return@withContext LinkResult.Failure("Link not found.")
             LinkResult.Success(row.toDomain())
         }
 
-    suspend fun createLink(userId: Long, input: LinkCreateInput): LinkResult =
+    suspend fun createLink(userId: String, input: LinkCreateInput): LinkResult =
         withContext(Dispatchers.IO) {
             val validation = validateUrl(input.url)
             if (validation !is UrlValidation.Valid) {
@@ -104,8 +107,10 @@ class LinkRepository(
             }
 
             val ts = now()
-            val id = linkDao.insert(
+            val id = UUID.randomUUID().toString()
+            linkDao.insert(
                 LinkEntity(
+                    id = id,
                     userId = userId,
                     url = validation.url,
                     name = normalizeNullableText(input.name),
@@ -122,7 +127,7 @@ class LinkRepository(
             LinkResult.Success(created.toDomain())
         }
 
-    suspend fun updateLink(userId: Long, id: Long, input: LinkUpdateInput): LinkResult =
+    suspend fun updateLink(userId: String, id: String, input: LinkUpdateInput): LinkResult =
         withContext(Dispatchers.IO) {
             if (linkDao.getForUser(userId, id) == null) {
                 return@withContext LinkResult.Failure("Link not found.")
@@ -150,7 +155,7 @@ class LinkRepository(
             LinkResult.Success(row.toDomain())
         }
 
-    suspend fun deleteLink(userId: Long, id: Long): LinkDeleteResult =
+    suspend fun deleteLink(userId: String, id: String): LinkDeleteResult =
         withContext(Dispatchers.IO) {
             val changed = linkDao.delete(userId, id)
             if (changed == 0) LinkDeleteResult.Failure("Link not found.")
@@ -162,8 +167,8 @@ class LinkRepository(
      * the user owns exactly once; the first `pinnedCount` are pinned.
      */
     suspend fun reorderLinks(
-        userId: Long,
-        orderedIds: List<Long>,
+        userId: String,
+        orderedIds: List<String>,
         pinnedCount: Int
     ): LinkListResult = withContext(Dispatchers.IO) {
         val ownedIds = linkDao.idsForUser(userId).toSet()
@@ -191,7 +196,7 @@ class LinkRepository(
      * Pins or unpins a single link, then normalises positions so the two groups
      * stay contiguous.
      */
-    suspend fun setLinkPinned(userId: Long, id: Long, pinned: Boolean): LinkResult =
+    suspend fun setLinkPinned(userId: String, id: String, pinned: Boolean): LinkResult =
         withContext(Dispatchers.IO) {
             if (linkDao.getForUser(userId, id) == null) {
                 return@withContext LinkResult.Failure("Link not found.")
@@ -211,7 +216,7 @@ class LinkRepository(
      * leaving the previously known status intact, so one flaky attempt does not
      * overwrite a good result with "failed".
      */
-    suspend fun checkLink(userId: Long, id: Long): LinkResult = withContext(Dispatchers.IO) {
+    suspend fun checkLink(userId: String, id: String): LinkResult = withContext(Dispatchers.IO) {
         val existing = linkDao.getForUser(userId, id)
             ?: return@withContext LinkResult.Failure("Link not found.")
 
@@ -235,20 +240,20 @@ class LinkRepository(
 
     // ---- Note CRUD (all scoped to the owning user) ----
 
-    suspend fun listNotes(userId: Long): NoteListResult =
+    suspend fun listNotes(userId: String): NoteListResult =
         withContext(Dispatchers.IO) {
             val rows = noteDao.listForUser(userId).map { it.toDomain() }
             NoteListResult.Success(rows)
         }
 
-    suspend fun getNote(userId: Long, id: Long): NoteResult =
+    suspend fun getNote(userId: String, id: String): NoteResult =
         withContext(Dispatchers.IO) {
             val row = noteDao.getForUser(userId, id)
                 ?: return@withContext NoteResult.Failure("Note not found.")
             NoteResult.Success(row.toDomain())
         }
 
-    suspend fun createNote(userId: Long, input: NoteCreateInput): NoteResult =
+    suspend fun createNote(userId: String, input: NoteCreateInput): NoteResult =
         withContext(Dispatchers.IO) {
             val fields = validateNoteFields(input.name, input.content)
                 ?: return@withContext NoteResult.Failure(
@@ -256,8 +261,10 @@ class LinkRepository(
                 )
 
             val ts = now()
-            val id = noteDao.insert(
+            val id = UUID.randomUUID().toString()
+            noteDao.insert(
                 NoteEntity(
+                    id = id,
                     userId = userId,
                     name = fields.first,
                     content = fields.second,
@@ -270,7 +277,7 @@ class LinkRepository(
             NoteResult.Success(created.toDomain())
         }
 
-    suspend fun updateNote(userId: Long, id: Long, input: NoteUpdateInput): NoteResult =
+    suspend fun updateNote(userId: String, id: String, input: NoteUpdateInput): NoteResult =
         withContext(Dispatchers.IO) {
             if (noteDao.getForUser(userId, id) == null) {
                 return@withContext NoteResult.Failure("Note not found.")
@@ -295,7 +302,7 @@ class LinkRepository(
             NoteResult.Success(row.toDomain())
         }
 
-    suspend fun deleteNote(userId: Long, id: Long): NoteDeleteResult =
+    suspend fun deleteNote(userId: String, id: String): NoteDeleteResult =
         withContext(Dispatchers.IO) {
             val changed = noteDao.delete(userId, id)
             if (changed == 0) NoteDeleteResult.Failure("Note not found.")

@@ -13,7 +13,7 @@ import com.example.dailyplanner.data.Note
     indices = [Index(value = ["username"], unique = true)]
 )
 data class UserEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @PrimaryKey val id: String,
     @ColumnInfo(name = "username") val username: String,
     @ColumnInfo(name = "password_hash") val passwordHash: String,
     @ColumnInfo(name = "created_at") val createdAt: String
@@ -35,8 +35,8 @@ data class UserEntity(
     ]
 )
 data class LinkEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    @ColumnInfo(name = "user_id") val userId: Long,
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "user_id") val userId: String,
     val url: String,
     val name: String?,
     @ColumnInfo(name = "http_status") val httpStatus: Int?,
@@ -79,8 +79,8 @@ fun LinkEntity.toDomain(): Link = Link(
     ]
 )
 data class NoteEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    @ColumnInfo(name = "user_id") val userId: Long,
+    @PrimaryKey val id: String,
+    @ColumnInfo(name = "user_id") val userId: String,
     /** Note title. Required. */
     val name: String,
     /** Note body: long free-form text; empty string when blank. */

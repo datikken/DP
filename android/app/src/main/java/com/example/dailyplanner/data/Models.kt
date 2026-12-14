@@ -3,7 +3,7 @@ package com.example.dailyplanner.data
 // Domain models, mirroring the original src/types.ts.
 
 data class AuthUser(
-    val id: Long,
+    val id: String,
     val username: String
 )
 
@@ -17,8 +17,8 @@ sealed interface AuthResult {
  * when the user gave none; status fields are filled in by the checker.
  */
 data class Link(
-    val id: Long,
-    val userId: Long,
+    val id: String,
+    val userId: String,
     val url: String,
     val name: String?,
     val httpStatus: Int?,
@@ -54,7 +54,7 @@ sealed interface LinkListResult {
 }
 
 sealed interface LinkDeleteResult {
-    data class Success(val id: Long) : LinkDeleteResult
+    data class Success(val id: String) : LinkDeleteResult
     data class Failure(val error: String) : LinkDeleteResult
 }
 
@@ -71,8 +71,8 @@ data class CheckOutcome(
  * [content] is the body (may be empty).
  */
 data class Note(
-    val id: Long,
-    val userId: Long,
+    val id: String,
+    val userId: String,
     val name: String,
     val content: String,
     val createdAt: String?,
@@ -102,7 +102,7 @@ sealed interface NoteListResult {
 }
 
 sealed interface NoteDeleteResult {
-    data class Success(val id: Long) : NoteDeleteResult
+    data class Success(val id: String) : NoteDeleteResult
     data class Failure(val error: String) : NoteDeleteResult
 }
 
