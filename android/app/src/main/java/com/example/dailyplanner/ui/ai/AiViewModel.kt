@@ -1,12 +1,17 @@
 package com.example.dailyplanner.ui.ai
 
 import android.app.Application
+import android.content.ContentResolver
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.dailyplanner.ai.AgentLoop
+import com.example.dailyplanner.ai.AiAttachment
 import com.example.dailyplanner.ai.AiSettings
 import com.example.dailyplanner.ai.AiSettingsStore
 import com.example.dailyplanner.ai.ApiMessage
+import com.example.dailyplanner.ai.AttachmentFormat
 import com.example.dailyplanner.ai.DeepSeekLlmClient
 import com.example.dailyplanner.ai.SystemPromptBuilder
 import com.example.dailyplanner.ai.ToolCall
@@ -24,6 +29,7 @@ import com.example.dailyplanner.data.db.ConversationEntity
 import com.example.dailyplanner.data.db.MessageEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +38,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.util.UUID
 
 /** A message as the chat UI renders it (entity + parsed tool calls). */
@@ -51,6 +59,8 @@ data class AiUiState(
     val conversations: List<ConversationEntity> = emptyList(),
     val activeConversationId: String? = null,
     val messages: List<AiChatMessage> = emptyList(),
+    /** Text files attached to the outgoing message, pending send. */
+    val attachments: List<AiAttachment> = emptyList(),
     val streaming: Boolean = false,
     val streamingText: String = "",
     val activeToolCall: ToolCall? = null,
@@ -174,8 +184,10 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun send(text: String) {
-        val content = text.trim()
-        if (content.isEmpty() || _state.value.streaming) return
+        if (_state.value.streaming) return
+        val trimmed = text.trim()
+        val attachments = _state.value.attachments
+        if (trimmed.isEmpty() && attachments.isEmpty()) return
         val userId = _state.value.userId ?: return
         if (_state.value.settings.apiKey.isBlank()) {
             _state.update { it.copy(error = "Add your DeepSeek API key in Settings first.") }
@@ -183,7 +195,31 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         runJob?.cancel()
-        runJob = viewModelScope.launch { sendInternal(userId, content) }
+        val combined = AttachmentFormat.combine(trimmed, attachments)
+        val titleBasis = trimmed.ifEmpty { attachments.firstOrNull()?.name ?: "File" }
+        _state.update { it.copy(attachments = emptyList()) }
+        runJob = viewModelScope.launch { sendInternal(userId, combined, titleBasis = titleBasis) }
+    }
+
+    // ---- File attachments ----
+
+    /** Reads a user-picked text file and queues it as an attachment. */
+    fun attachFile(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = readAttachment(uri)
+            _state.update {
+                when (result) {
+                    is AttachmentResult.Success -> it.copy(attachments = it.attachments + result.attachment)
+                    is AttachmentResult.Failure -> it.copy(error = result.message)
+                }
+            }
+        }
+    }
+
+    fun removeAttachment(index: Int) {
+        _state.update { current ->
+            current.copy(attachments = current.attachments.filterIndexed { i, _ -> i != index })
+        }
     }
 
     /** Starts a fresh chat preloaded with the given note content (note → "Ask AI"). */
@@ -303,7 +339,8 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
         userId: String,
         content: String,
         titleOverride: String? = null,
-        sourceNoteId: String? = null
+        sourceNoteId: String? = null,
+        titleBasis: String? = null
     ) {
         var conversationId = _state.value.activeConversationId
         if (conversationId == null) {
@@ -319,7 +356,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
 
         // Auto-title the conversation from its first user message.
         if (aiRepository.messageCount(conversationId) == 0) {
-            aiRepository.renameConversation(userId, conversationId, titleOverride ?: autoTitle(content))
+            aiRepository.renameConversation(userId, conversationId, titleOverride ?: autoTitle(titleBasis ?: content))
         }
 
         val userMessage = MessageEntity(
@@ -429,6 +466,75 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
         approvalDeferred = deferred
         _state.update { it.copy(pendingApproval = call) }
         return deferred.await()
+    }
+
+    private sealed interface AttachmentResult {
+        data class Success(val attachment: AiAttachment) : AttachmentResult
+        data class Failure(val message: String) : AttachmentResult
+    }
+
+    private fun readAttachment(uri: Uri): AttachmentResult {
+        return try {
+            val resolver = getApplication<Application>().contentResolver
+            val name = queryDisplayName(resolver, uri)
+            val input = resolver.openInputStream(uri)
+                ?: return AttachmentResult.Failure("Could not open the file.")
+            val bytes = input.use { readBounded(it, MAX_ATTACHMENT_BYTES + 1) }
+            if (bytes.size > MAX_ATTACHMENT_BYTES) {
+                return AttachmentResult.Failure(
+                    "That file is too large (limit ${MAX_ATTACHMENT_BYTES / 1024} KB)."
+                )
+            }
+            val content = bytes.decodeToString()
+            if (content.isBlank()) {
+                return AttachmentResult.Failure("That file is empty.")
+            }
+            if (looksBinary(bytes, content)) {
+                return AttachmentResult.Failure("Only text files can be attached — DeepSeek is text-only.")
+            }
+            AttachmentResult.Success(AiAttachment(name, content))
+        } catch (e: Exception) {
+            AttachmentResult.Failure(e.message ?: "Could not read the file.")
+        }
+    }
+
+    private fun queryDisplayName(resolver: ContentResolver, uri: Uri): String {
+        var name: String? = null
+        runCatching {
+            resolver.query(uri, null, null, null, null)?.use { cursor ->
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0 && cursor.moveToFirst()) name = cursor.getString(index)
+            }
+        }
+        return name?.takeIf { it.isNotBlank() } ?: (uri.lastPathSegment ?: "file.txt")
+    }
+
+    private fun readBounded(input: InputStream, max: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (total + read > max) {
+                out.write(buffer, 0, max - total)
+                total = max
+                break
+            }
+            out.write(buffer, 0, read)
+            total += read
+        }
+        return out.toByteArray()
+    }
+
+    private fun looksBinary(bytes: ByteArray, content: String): Boolean {
+        if (bytes.any { it == 0.toByte() }) return true
+        val replacement = content.count { it == '\uFFFD' }
+        return replacement > content.length * 5 / 100
+    }
+
+    companion object {
+        private const val MAX_ATTACHMENT_BYTES = 128 * 1024
     }
 }
 

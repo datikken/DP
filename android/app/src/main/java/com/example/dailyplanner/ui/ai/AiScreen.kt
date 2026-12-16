@@ -1,6 +1,8 @@
 package com.example.dailyplanner.ui.ai
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,8 +25,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Stop
@@ -59,6 +64,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.dailyplanner.ai.AiAttachment
+import com.example.dailyplanner.ai.AttachmentFormat
 import com.example.dailyplanner.ai.ToolCall
 import com.example.dailyplanner.ui.AiNoteLaunch
 import com.example.dailyplanner.ui.theme.Base600
@@ -102,6 +109,12 @@ fun AiScreen(
     var composerText by remember { mutableStateOf("") }
     var renaming by remember { mutableStateOf(false) }
     val context = LocalContext.current
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents()
+    ) { uris ->
+        uris.forEach { viewModel.attachFile(it) }
+    }
     val sourceNoteId = state.conversations
         .firstOrNull { it.id == state.activeConversationId }
         ?.sourceNoteId
@@ -154,6 +167,9 @@ fun AiScreen(
         ComposerBar(
             value = composerText,
             onValueChange = { composerText = it },
+            attachments = state.attachments,
+            onAttach = { filePicker.launch("*/*") },
+            onRemoveAttachment = viewModel::removeAttachment,
             streaming = state.streaming,
             onSend = {
                 viewModel.send(composerText)
@@ -345,16 +361,7 @@ private fun MessageBubble(
     onUpdateSourceNote: ((String) -> Unit)?
 ) {
     when (message.role) {
-        "user" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Brand)
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-            ) {
-                Text(message.content, color = Color.White, fontSize = 15.sp)
-            }
-        }
+        "user" -> UserBubble(message.content)
         "tool" -> ToolChip(message.toolName ?: "tool", running = false)
         else -> Column(Modifier.fillMaxWidth()) {
             Box(
@@ -383,6 +390,51 @@ private fun MessageBubble(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UserBubble(content: String) {
+    val parsed = remember(content) { AttachmentFormat.parse(content) }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.End
+    ) {
+        parsed.attachmentNames.forEach { name ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .padding(bottom = 4.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Base700)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Description,
+                    contentDescription = null,
+                    tint = BrandLight,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = name,
+                    color = Slate200,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (parsed.text.isNotBlank()) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Brand)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Text(parsed.text, color = Color.White, fontSize = 15.sp)
             }
         }
     }
@@ -474,39 +526,93 @@ private fun ToolChip(name: String, running: Boolean) {
 private fun ComposerBar(
     value: String,
     onValueChange: (String) -> Unit,
+    attachments: List<AiAttachment>,
+    onAttach: () -> Unit,
+    onRemoveAttachment: (Int) -> Unit,
     streaming: Boolean,
     onSend: () -> Unit,
     onStop: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth().background(Base800).padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Column(
+        Modifier.fillMaxWidth().background(Base800).padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        Box(
-            Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(20.dp))
-                .background(Base700)
-                .padding(horizontal = 14.dp, vertical = 10.dp)
-        ) {
-            if (value.isEmpty()) {
-                Text("Message DeepSeek…", color = Slate400, fontSize = 15.sp)
+        if (attachments.isNotEmpty()) {
+            attachments.forEachIndexed { index, attachment ->
+                AttachmentChip(attachment.name, onRemove = { onRemoveAttachment(index) })
             }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                textStyle = androidx.compose.ui.text.TextStyle(color = Slate200, fontSize = 15.sp),
-                modifier = Modifier.fillMaxWidth()
-            )
+            Spacer(Modifier.height(6.dp))
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onAttach) {
+                Icon(
+                    imageVector = Icons.Default.AttachFile,
+                    contentDescription = "Attach file",
+                    tint = Slate300
+                )
+            }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Base700)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                if (value.isEmpty()) {
+                    Text("Message DeepSeek…", color = Slate400, fontSize = 15.sp)
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    textStyle = androidx.compose.ui.text.TextStyle(color = Slate200, fontSize = 15.sp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            IconButton(onClick = if (streaming) onStop else onSend) {
+                Icon(
+                    imageVector = if (streaming) Icons.Default.Stop else Icons.AutoMirrored.Filled.Send,
+                    contentDescription = if (streaming) "Stop" else "Send",
+                    tint = BrandLight
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachmentChip(name: String, onRemove: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 4.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Base700)
+            .padding(start = 10.dp, top = 6.dp, bottom = 6.dp, end = 8.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.Description,
+            contentDescription = null,
+            tint = BrandLight,
+            modifier = Modifier.size(16.dp)
+        )
         Spacer(Modifier.width(8.dp))
-        IconButton(onClick = if (streaming) onStop else onSend) {
-            Icon(
-                imageVector = if (streaming) Icons.Default.Stop else Icons.AutoMirrored.Filled.Send,
-                contentDescription = if (streaming) "Stop" else "Send",
-                tint = BrandLight
-            )
-        }
+        Text(
+            text = name,
+            color = Slate200,
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            imageVector = Icons.Default.Close,
+            contentDescription = "Remove",
+            tint = Slate400,
+            modifier = Modifier
+                .size(18.dp)
+                .clickable(onClick = onRemove)
+        )
     }
 }
 
