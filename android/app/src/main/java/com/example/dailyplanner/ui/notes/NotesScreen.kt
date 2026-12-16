@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowDropUp
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
@@ -79,7 +81,8 @@ fun NotesScreen(
     onSelect: (String) -> Unit,
     onUpdateNote: (String, String, String) -> Unit,
     onDelete: (Note) -> Unit,
-    onSearchQueryChange: (String) -> Unit
+    onSearchQueryChange: (String) -> Unit,
+    onAskAi: (String, String, String) -> Unit
 ) {
     var showSearchList by remember { mutableStateOf(state.selectedNote == null) }
     val isWide = LocalConfiguration.current.screenWidthDp >= 720
@@ -98,7 +101,8 @@ fun NotesScreen(
                     note = state.selectedNote,
                     modifier = Modifier.weight(1f),
                     onUpdateNote = onUpdateNote,
-                    onDelete = onDelete
+                    onDelete = onDelete,
+                    onAskAi = onAskAi
                 )
             }
         } else {
@@ -118,7 +122,8 @@ fun NotesScreen(
                         note = state.selectedNote,
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         onUpdateNote = onUpdateNote,
-                        onDelete = onDelete
+                        onDelete = onDelete,
+                        onAskAi = onAskAi
                     )
                 }
 
@@ -224,7 +229,8 @@ private fun NoteDetail(
     note: Note?,
     modifier: Modifier = Modifier,
     onUpdateNote: (String, String, String) -> Unit,
-    onDelete: (Note) -> Unit
+    onDelete: (Note) -> Unit,
+    onAskAi: (String, String, String) -> Unit
 ) {
     Box(modifier.background(Base800).padding(16.dp)) {
         if (note == null) {
@@ -283,6 +289,27 @@ private fun NoteDetail(
                         if (focusState.isFocused) hasFocus = true
                     }
             )
+
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                Button(
+                    onClick = { onAskAi(note.id, titleText, contentText) },
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Brand),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Ask AI", fontSize = 13.sp, color = Color.White)
+                }
+            }
 
             Spacer(Modifier.height(12.dp))
 

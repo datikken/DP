@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Refresh
@@ -44,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.dailyplanner.data.Note
+import com.example.dailyplanner.ui.ai.AiScreen
 import com.example.dailyplanner.ui.auth.AuthScreen
 import com.example.dailyplanner.ui.links.LinksScreen
 import com.example.dailyplanner.ui.notes.ConfirmDeleteNoteDialog
@@ -97,15 +99,17 @@ fun AppRoot(viewModel: AppViewModel) {
             )
 
             else -> Column(Modifier.fillMaxSize()) {
-                AppTopBar(
-                    state = state,
-                    refreshingAll = state.refreshingAll,
-                    onCreateLink = viewModel::openCreate,
-                    onCreateNote = viewModel::createNewNote,
-                    onRefreshAll = viewModel::refreshAll,
-                    onDeleteNote = { pendingDeleteNote = it }
-                )
-                HorizontalDivider(color = Base700)
+                if (state.workspaceMode != WorkspaceMode.AI) {
+                    AppTopBar(
+                        state = state,
+                        refreshingAll = state.refreshingAll,
+                        onCreateLink = viewModel::openCreate,
+                        onCreateNote = viewModel::createNewNote,
+                        onRefreshAll = viewModel::refreshAll,
+                        onDeleteNote = { pendingDeleteNote = it }
+                    )
+                    HorizontalDivider(color = Base700)
+                }
                 Box(Modifier.weight(1f)) {
                     when (state.workspaceMode) {
                         WorkspaceMode.LINKS -> LinksScreen(
@@ -132,7 +136,15 @@ fun AppRoot(viewModel: AppViewModel) {
                             onSelect = viewModel::selectNote,
                             onUpdateNote = viewModel::updateNote,
                             onDelete = viewModel::deleteNote,
-                            onSearchQueryChange = viewModel::setNoteSearchQuery
+                            onSearchQueryChange = viewModel::setNoteSearchQuery,
+                            onAskAi = viewModel::askAiAboutNote
+                        )
+
+                        WorkspaceMode.AI -> AiScreen(
+                            userId = state.session?.userId,
+                            onOpenSettings = { viewModel.setWorkspaceMode(WorkspaceMode.SETTINGS) },
+                            noteLaunch = state.aiNoteLaunch,
+                            onNoteLaunchConsumed = viewModel::clearAiNoteLaunch
                         )
 
                         WorkspaceMode.SETTINGS -> SettingsScreen(
@@ -278,8 +290,10 @@ private fun AppTopBar(
                     }
                 }
 
-                WorkspaceMode.SETTINGS -> {
-                    // No actions needed on Settings top bar
+                WorkspaceMode.SETTINGS, WorkspaceMode.AI -> {
+                    // No actions needed here: Settings has none, and the AI
+                    // workspace renders its own header (this top bar is hidden
+                    // for AI mode anyway).
                 }
             }
         }
@@ -314,6 +328,13 @@ private fun WorkspaceModeBar(
                 selected = mode == WorkspaceMode.NOTES,
                 modifier = Modifier.weight(1f),
                 onClick = { onModeChange(WorkspaceMode.NOTES) }
+            )
+            IconTab(
+                imageVector = Icons.Default.AutoAwesome,
+                contentDescription = "AI",
+                selected = mode == WorkspaceMode.AI,
+                modifier = Modifier.weight(1f),
+                onClick = { onModeChange(WorkspaceMode.AI) }
             )
             IconTab(
                 imageVector = Icons.Default.Settings,

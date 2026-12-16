@@ -41,10 +41,13 @@ import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** The CRUD modes the workspace can show. */
-enum class WorkspaceMode { LINKS, NOTES, SETTINGS }
+enum class WorkspaceMode { LINKS, NOTES, AI, SETTINGS }
 
 /** A transient feedback message shown in the UI. */
 data class UiMessage(val text: String, val isError: Boolean = false)
+
+/** A note the user asked to open in the AI chat (the note screen's "Ask AI"). */
+data class AiNoteLaunch(val noteId: String, val title: String, val content: String)
 
 /**
  * The single screen-level state, replacing the DOM-mutating renderer scripts.
@@ -81,7 +84,9 @@ data class AppUiState(
     val selectedNoteId: String? = null,
     /** Filters notes by title or content. */
     val noteSearchQuery: String = "",
-    val noteEditor: NoteEditorState? = null
+    val noteEditor: NoteEditorState? = null,
+    /** Pending "Ask AI" request: the AI screen consumes it and then clears it. */
+    val aiNoteLaunch: AiNoteLaunch? = null
 ) {
     /** The currently selected link, or null when nothing is selected. */
     val selectedLink: Link?
@@ -267,6 +272,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 selectedNoteId = null
             )
         }
+        // Refresh the list when entering a workspace so out-of-band changes
+        // (e.g. notes created by the AI assistant) are picked up.
+        when (mode) {
+            WorkspaceMode.LINKS -> loadLinks()
+            WorkspaceMode.NOTES -> loadNotes()
+            else -> Unit
+        }
+    }
+
+    /** Opens a note in the AI chat: switch to the AI workspace with the note preloaded. */
+    fun askAiAboutNote(noteId: String, title: String, content: String) {
+        _state.update {
+            it.copy(
+                workspaceMode = WorkspaceMode.AI,
+                aiNoteLaunch = AiNoteLaunch(noteId, title, content)
+            )
+        }
+    }
+
+    fun clearAiNoteLaunch() {
+        _state.update { it.copy(aiNoteLaunch = null) }
     }
 
     // ---- Links ----

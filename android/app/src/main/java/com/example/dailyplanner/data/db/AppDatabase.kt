@@ -9,8 +9,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import java.util.UUID
 
 @Database(
-    entities = [UserEntity::class, LinkEntity::class, NoteEntity::class],
-    version = 5,
+    entities = [UserEntity::class, LinkEntity::class, NoteEntity::class, ConversationEntity::class, MessageEntity::class],
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -18,6 +18,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun userDao(): UserDao
     abstract fun linkDao(): LinkDao
     abstract fun noteDao(): NoteDao
+    abstract fun conversationDao(): ConversationDao
+    abstract fun messageDao(): MessageDao
 
     companion object {
         @Volatile
@@ -36,7 +38,9 @@ abstract class AppDatabase : RoomDatabase() {
                 //  v3: url_short renamed to name
                 //  v4: added the notes table
                 //  v5: primary keys become UUID v4 strings
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                //  v6: added the AI conversations + messages tables
+                //  v7: conversations gain an optional source_note_id
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .build()
     }
 }
@@ -300,6 +304,65 @@ private val MIGRATION_4_5 = object : Migration(4, 5) {
         } finally {
             db.execSQL("PRAGMA foreign_keys = ON")
         }
+    }
+}
+
+/**
+ * v5 -> v6: add the AI conversation + message tables (append-only chat log,
+ * mirroring the harness "session log"). Both use UUID string primary keys and
+ * cascade on delete from their parent.
+ */
+private val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS conversations (
+              id TEXT PRIMARY KEY NOT NULL,
+              user_id TEXT NOT NULL,
+              title TEXT,
+              created_at INTEGER NOT NULL,
+              updated_at INTEGER NOT NULL,
+              FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS index_conversations_user_id ON conversations(user_id)"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS index_conversations_user_id_updated_at ON conversations(user_id, updated_at)"
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS messages (
+              id TEXT PRIMARY KEY NOT NULL,
+              conversation_id TEXT NOT NULL,
+              role TEXT NOT NULL,
+              content TEXT NOT NULL,
+              tool_calls TEXT,
+              tool_call_id TEXT,
+              tool_name TEXT,
+              created_at INTEGER NOT NULL,
+              FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS index_messages_conversation_id ON messages(conversation_id)"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS index_messages_conversation_id_created_at ON messages(conversation_id, created_at)"
+        )
+    }
+}
+
+/**
+ * v6 -> v7: conversations may remember the note a chat was launched from, so
+ * the AI screen can offer "Update note" instead of only "Save to note".
+ */
+private val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE conversations ADD COLUMN source_note_id TEXT")
     }
 }
 
