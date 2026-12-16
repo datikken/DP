@@ -286,6 +286,9 @@ private val MIGRATION_4_5 = object : Migration(4, 5) {
                 )
             }
 
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS index_users_username ON users(username)"
+            )
             db.execSQL("CREATE INDEX IF NOT EXISTS index_links_user_id ON links(user_id)")
             db.execSQL(
                 "CREATE INDEX IF NOT EXISTS index_links_user_id_pinned_position ON links(user_id, pinned, position)"

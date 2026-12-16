@@ -37,6 +37,14 @@ import type {
   NoteUpdateInput,
 } from './types';
 
+/**
+ * When launched as `dailyplanner --hidden` (or `--start-in-tray`) the app
+ * starts minimized to the tray instead of opening the window. Useful for
+ * autostart and for a tray-resident app that is also run from the CLI.
+ */
+const startInTray =
+  process.argv.includes('--hidden') || process.argv.includes('--start-in-tray');
+
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 
@@ -515,6 +523,16 @@ ipcMain.on('app:flush-done', () => {
 });
 
 // ---- App lifecycle ----
+//
+// On Linux the Chromium GPU process reliably segfaults with NVIDIA + Wayland
+// ("gbm_pixmap_wayland: Cannot create bo", then the GPU process restarts in a
+// loop and the window renders blank). This app is a plain link manager with no
+// GPU-heavy content, so software rendering is a safe, permanent fix. Kept
+// Linux-only so Windows/macOS keep hardware acceleration.
+if (process.platform === 'linux') {
+  app.disableHardwareAcceleration();
+}
+
 /**
  * Only one instance of the app may run: a second launch must not create a
  * second tray icon or open the SQLite database twice (which fails with
@@ -558,8 +576,13 @@ if (!hasSingleInstanceLock) {
     }
 
     restoreSession();
-    createWindow();
-    createTray();
+    if (startInTray) {
+      // Launch straight into the tray: no window until the user opens it.
+      createTray();
+    } else {
+      createWindow();
+      createTray();
+    }
 
     app.on('activate', () => focusWindow());
   }).catch((err) => {

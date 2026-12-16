@@ -54,11 +54,17 @@ module.exports = {
 
   linux: {
     target: ['AppImage', 'pacman'],
+    // Installed binary name: /usr/bin/dailyplanner (CLI) and the launcher
+    // .desktop file dailyplanner.desktop in /usr/share/applications/.
+    executableName: 'dailyplanner',
     category: 'Utility',
     icon: 'build/icon.png',
     maintainer: 'DailyPlanner',
     synopsis: 'A personal link manager with SQLite storage',
     description: 'DailyPlanner is a personal link manager (URL list with HTTP status checks, pinning, reorder and local accounts) that stores all data locally.',
+    desktop: {
+      Keywords: 'links;bookmarks;url;checker;planner;',
+    },
   },
 
   nsis: {
