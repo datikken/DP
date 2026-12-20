@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: https: http:; connect-src 'self' https: http:;"
     />
     <title>DailyPlanner</title>
     <link rel="stylesheet" href="styles.css" />
@@ -361,7 +361,7 @@
             </div>
 
             <!-- Detail panel for the selected note -->
-            <div id="note-detail" class="hidden min-h-0 max-w-3xl flex-1 flex-col">
+            <div id="note-detail" class="hidden min-h-0 w-full flex-1 flex-col">
               <div class="mb-3 flex items-start justify-between gap-4">
                 <div class="min-w-0">
                   <input
@@ -540,7 +540,7 @@
             <!-- Composer -->
             <div class="mt-2 border-t border-base-700 pt-3">
               <div id="ai-attachments" class="mb-2 flex flex-col gap-1"></div>
-              <div class="flex items-end gap-2">
+              <div class="flex items-center gap-2">
                 <button
                   id="ai-attach-btn"
                   type="button"
@@ -824,6 +824,50 @@
             </button>
             <button
               id="note-save-btn"
+              type="submit"
+              class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-dark"
+            >
+              Save
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- ============ Save AI message to note modal ============ -->
+    <div
+      id="ai-note-modal"
+      class="fixed inset-0 z-50 hidden items-center justify-center bg-black/60 p-4"
+    >
+      <div class="w-full max-w-lg rounded-2xl border border-base-600 bg-base-800 p-6 shadow-2xl">
+        <h2 id="ai-note-modal-title" class="mb-4 text-lg font-bold text-slate-100">Save to note</h2>
+        <form id="ai-note-form" class="flex flex-col space-y-3">
+          <div>
+            <label for="ai-note-title" class="mb-1 block text-xs font-semibold text-slate-400">
+              Note title *
+            </label>
+            <input
+              id="ai-note-title"
+              type="text"
+              maxlength="200"
+              placeholder="e.g. Ascent VRX Pro — Guide"
+              class="w-full rounded-lg border border-base-600 bg-base-700 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-brand"
+            />
+            <p class="mt-1 text-right text-xs text-slate-500">
+              <span id="ai-note-title-count">0</span>/200 characters
+            </p>
+          </div>
+          <p id="ai-note-form-error" class="min-h-[18px] text-sm text-red-400"></p>
+          <div class="flex justify-end gap-3">
+            <button
+              id="ai-note-cancel-btn"
+              type="button"
+              class="rounded-lg bg-base-600 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-base-700"
+            >
+              Cancel
+            </button>
+            <button
+              id="ai-note-save-btn"
               type="submit"
               class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-dark"
             >

@@ -66,6 +66,8 @@ let draggingGroup: 'pinned' | 'unpinned' | null = null;
 // Notes state
 let notes: Note[] = [];
 let selectedNoteId: string | null = null;
+/** Folder currently selected in the sidebar (target for F2 rename). */
+let selectedFolderId: string | null = null;
 let noteSearch = '';
 /** Whether the note detail shows the rendered Markdown preview. */
 let notePreviewMode = false;
@@ -74,6 +76,10 @@ let notePreviewMode = false;
 let folders: Folder[] = [];
 /** Folder ids whose children are collapsed in the sidebar tree. */
 const collapsedFolders = new Set<string>();
+
+// Drag-and-drop state for the notes/folders tree.
+type TreeDragKind = 'note' | 'folder';
+let draggingTreeItem: { kind: TreeDragKind; id: string } | null = null;
 
 // AI state
 let aiSettings: AiSettings = {
@@ -96,6 +102,8 @@ let aiAttachments: Array<{ name: string; content: string }> = [];
 let aiError: string | null = null;
 /** Set once conversations/settings have been loaded for this session. */
 let aiLoaded = false;
+/** AI message content awaiting a note title before it is saved. */
+let pendingAiNoteContent: string | null = null;
 
 // ---------------------------------------------------------------------------
 // Element refs
@@ -174,6 +182,15 @@ const noteContentInput = $<HTMLTextAreaElement>('note-content-input');
 const noteContentCount = $<HTMLSpanElement>('note-content-count');
 const noteFolderSelect = $<HTMLSelectElement>('note-folder');
 const noteDetailFolder = $<HTMLSelectElement>('note-detail-folder');
+
+// Save AI message to note modal
+const aiNoteModal = $<HTMLDivElement>('ai-note-modal');
+const aiNoteForm = $<HTMLFormElement>('ai-note-form');
+const aiNoteFormError = $<HTMLParagraphElement>('ai-note-form-error');
+const aiNoteTitleInput = $<HTMLInputElement>('ai-note-title');
+const aiNoteTitleCount = $<HTMLSpanElement>('ai-note-title-count');
+const aiNoteCancelBtn = $<HTMLButtonElement>('ai-note-cancel-btn');
+const aiNoteSaveBtn = $<HTMLButtonElement>('ai-note-save-btn');
 
 // Folder controls + modal
 const folderNewBtn = $<HTMLButtonElement>('folder-new-btn');
@@ -828,10 +845,10 @@ function renderNotesSidebar(): void {
   sidebarNoMatch.classList.add('hidden');
 
   const unfiled = notes.filter((n) => n.folder_id === null);
-  if (unfiled.length > 0) {
-    sidebarList.appendChild(makeGroupHeader('Unfiled', unfiled.length));
-    for (const note of unfiled) sidebarList.appendChild(makeNoteItem(note, 0, false));
-  }
+  const unfiledHeader = makeGroupHeader('Unfiled', unfiled.length);
+  attachUnfiledDropTarget(unfiledHeader);
+  sidebarList.appendChild(unfiledHeader);
+  for (const note of unfiled) sidebarList.appendChild(makeNoteItem(note, 0, false));
 
   for (const node of buildFolderTree()) {
     renderFolderNode(node, 0);
@@ -980,7 +997,8 @@ function makeFolderHeader(
 ): HTMLElement {
   const row = document.createElement('div');
   row.className =
-    'group mt-0.5 flex cursor-pointer select-none items-center gap-1 rounded-lg px-2 py-1.5 text-left transition hover:bg-base-700';
+    'group mt-0.5 flex cursor-pointer select-none items-center gap-1 rounded-lg px-2 py-1.5 text-left transition ' +
+    (folder.id === selectedFolderId ? 'bg-brand/20 ring-1 ring-brand' : 'hover:bg-base-700');
   row.style.paddingLeft = `${8 + depth * 12}px`;
   row.title = folder.name;
 
@@ -1024,11 +1042,16 @@ function makeFolderHeader(
   row.appendChild(actions);
 
   row.addEventListener('click', () => {
-    if (!hasChildren) return;
-    if (collapsedFolders.has(folder.id)) collapsedFolders.delete(folder.id);
-    else collapsedFolders.add(folder.id);
+    selectedFolderId = folder.id;
+    if (hasChildren) {
+      if (collapsedFolders.has(folder.id)) collapsedFolders.delete(folder.id);
+      else collapsedFolders.add(folder.id);
+    }
     renderNotesSidebar();
   });
+
+  attachTreeDragSource(row, 'folder', folder.id);
+  attachFolderDropTarget(row, folder.id);
 
   return row;
 }
@@ -1085,7 +1108,141 @@ function makeNoteItem(note: Note, depth = 0, showPath = false): HTMLLIElement {
   textWrap.append(title, sub);
   item.append(icon, textWrap);
   item.addEventListener('click', () => selectNote(note.id));
+  attachTreeDragSource(item, 'note', note.id);
   return item;
+}
+
+// ---- Notes & folders drag-and-drop ----
+
+type TreeDropTarget = { kind: 'folder'; folderId: string } | { kind: 'unfiled' };
+
+/** Wires a note or folder row as a draggable source. */
+function attachTreeDragSource(el: HTMLElement, kind: TreeDragKind, id: string): void {
+  el.draggable = noteSearch.trim() === '';
+  el.addEventListener('dragstart', (e) => {
+    if (noteSearch.trim() !== '') {
+      e.preventDefault();
+      return;
+    }
+    draggingTreeItem = { kind, id };
+    el.classList.add('dragging');
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', id);
+    }
+  });
+  el.addEventListener('dragend', () => {
+    el.classList.remove('dragging');
+    draggingTreeItem = null;
+    clearTreeDropTargets();
+  });
+}
+
+/** True when the currently dragged item may be dropped on `target`. */
+function canDropTreeItem(target: TreeDropTarget): boolean {
+  const item = draggingTreeItem;
+  if (item === null) return false;
+
+  if (item.kind === 'note') {
+    const note = notes.find((n) => n.id === item.id);
+    if (!note) return false;
+    if (target.kind === 'unfiled') return note.folder_id !== null;
+    return note.folder_id !== target.folderId;
+  }
+
+  const folder = folders.find((f) => f.id === item.id);
+  if (!folder) return false;
+  if (target.kind === 'unfiled') return folder.parent_id !== null;
+  // A folder can't be dropped into itself or one of its descendants.
+  if (isSameOrDescendant(target.folderId, folder.id)) return false;
+  return folder.parent_id !== target.folderId;
+}
+
+/** Shared drop-target wiring: highlights while a valid drag hovers it. */
+function attachTreeDropTarget(el: HTMLElement, target: TreeDropTarget): void {
+  el.addEventListener('dragover', (e) => {
+    if (!canDropTreeItem(target)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    el.classList.add('drop-target');
+  });
+  el.addEventListener('dragleave', (e) => {
+    if (e.relatedTarget instanceof Node && el.contains(e.relatedTarget)) return;
+    el.classList.remove('drop-target');
+  });
+  el.addEventListener('drop', (e) => {
+    if (!canDropTreeItem(target)) return;
+    e.preventDefault();
+    el.classList.remove('drop-target');
+    void handleTreeDrop(target);
+  });
+}
+
+function attachFolderDropTarget(el: HTMLElement, folderId: string): void {
+  attachTreeDropTarget(el, { kind: 'folder', folderId });
+}
+
+function attachUnfiledDropTarget(el: HTMLElement): void {
+  attachTreeDropTarget(el, { kind: 'unfiled' });
+}
+
+function clearTreeDropTargets(): void {
+  sidebarList
+    .querySelectorAll('.drop-target')
+    .forEach((el) => el.classList.remove('drop-target'));
+}
+
+/** Persists a note/folder drop, moving it into the target folder (or unfiled). */
+async function handleTreeDrop(target: TreeDropTarget): Promise<void> {
+  const item = draggingTreeItem;
+  draggingTreeItem = null;
+  clearTreeDropTargets();
+  if (item === null) return;
+
+  if (item.kind === 'note') {
+    const note = notes.find((n) => n.id === item.id);
+    if (!note) return;
+    const folderId = target.kind === 'folder' ? target.folderId : null;
+    if (folderId === (note.folder_id ?? null)) return;
+    try {
+      const res = await window.notes.update(note.id, {
+        name: note.name,
+        content: note.content,
+        folder_id: folderId,
+      });
+      if (res.ok) {
+        setMessage(folderId ? 'Note moved.' : 'Note moved to Unfiled.', 'success');
+        await loadNotes();
+      } else {
+        setMessage(res.error || 'Could not move the note.', 'error');
+      }
+    } catch (err) {
+      setMessage('Could not move the note.', 'error');
+      console.error(err);
+    }
+    return;
+  }
+
+  const folder = folders.find((f) => f.id === item.id);
+  if (!folder) return;
+  const parentId = target.kind === 'folder' ? target.folderId : null;
+  if (parentId === (folder.parent_id ?? null)) return;
+  if (parentId !== null && isSameOrDescendant(parentId, folder.id)) {
+    setMessage('A folder cannot be moved into itself or one of its subfolders.', 'error');
+    return;
+  }
+  try {
+    const res = await window.folders.move(folder.id, parentId);
+    if (res.ok) {
+      setMessage('Folder moved.', 'success');
+      await loadFolders();
+    } else {
+      setMessage(res.error || 'Could not move the folder.', 'error');
+    }
+  } catch (err) {
+    setMessage('Could not move the folder.', 'error');
+    console.error(err);
+  }
 }
 
 function renderNoteDetail(): void {
@@ -1996,6 +2153,7 @@ async function deleteFolderById(id: string): Promise<void> {
   try {
     const res = await window.folders.remove(id);
     if (res.ok) {
+      if (selectedFolderId === id) selectedFolderId = null;
       await Promise.all([loadFolders(), loadNotes()]);
       setMessage('Folder deleted.', 'success');
     } else {
@@ -2009,6 +2167,7 @@ async function deleteFolderById(id: string): Promise<void> {
 
 function selectNote(id: string): void {
   selectedNoteId = id;
+  selectedFolderId = null;
   renderNotesSidebar();
   renderNoteDetail();
 }
@@ -2154,6 +2313,13 @@ const FILE_SVG =
   '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>' +
   '<path d="M14 2v6h6"></path></svg>';
 
+const TRASH_SVG =
+  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" ' +
+  'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<path d="M3 6h18"></path>' +
+  '<path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path>' +
+  '<path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>';
+
 // ---- Attachments (text files inlined into the message) ----
 
 function aiCombine(text: string, attachments: Array<{ name: string; content: string }>): string {
@@ -2295,7 +2461,7 @@ function makeConversationItem(conversation: Conversation): HTMLLIElement {
   const item = document.createElement('li');
   item.dataset.id = String(conversation.id);
   item.className =
-    'mb-1 flex cursor-pointer select-none items-center gap-3 rounded-lg px-3 py-2 text-left transition ' +
+    'group mb-1 flex cursor-pointer select-none items-center gap-3 rounded-lg px-3 py-2 text-left transition ' +
     (conversation.id === activeConversationId
       ? 'bg-brand/20 ring-1 ring-brand'
       : 'hover:bg-base-700');
@@ -2319,7 +2485,20 @@ function makeConversationItem(conversation: Conversation): HTMLLIElement {
   sub.textContent = shortTimestamp(conversation.updatedAt);
 
   textWrap.append(title, sub);
-  item.append(icon, textWrap);
+
+  const deleteBtn = document.createElement('button');
+  deleteBtn.type = 'button';
+  deleteBtn.title = 'Delete chat';
+  deleteBtn.setAttribute('aria-label', 'Delete chat');
+  deleteBtn.className =
+    'hidden shrink-0 rounded p-1 text-slate-500 transition hover:bg-base-600 hover:text-red-400 group-hover:block';
+  deleteBtn.innerHTML = TRASH_SVG;
+  deleteBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    void deleteAiConversation(conversation.id);
+  });
+
+  item.append(icon, textWrap, deleteBtn);
   item.addEventListener('click', () => void selectConversation(conversation.id));
   return item;
 }
@@ -2410,7 +2589,7 @@ function makeAssistantBubble(message: AiMessage): HTMLElement {
 
   const bubble = document.createElement('div');
   bubble.className =
-    'max-w-[85%] break-words rounded-2xl rounded-tl-sm bg-base-800 px-4 py-2 text-sm text-slate-200';
+    'w-full break-words rounded-2xl rounded-tl-sm bg-base-800 px-4 py-2 text-sm text-slate-200';
   if (message.content.trim() === '') {
     bubble.className += ' text-slate-500';
     bubble.textContent = '…';
@@ -2435,7 +2614,7 @@ function makeStreamingBubble(): HTMLElement {
   if (aiStreamingText !== '') {
     const bubble = document.createElement('div');
     bubble.className =
-      'max-w-[85%] break-words rounded-2xl rounded-tl-sm bg-base-800 px-4 py-2 text-sm text-slate-200';
+      'w-full break-words rounded-2xl rounded-tl-sm bg-base-800 px-4 py-2 text-sm text-slate-200';
     renderAiMarkdown(bubble, aiStreamingText);
     wrap.appendChild(bubble);
   }
@@ -2690,22 +2869,24 @@ async function renameAiConversation(): Promise<void> {
   }
 }
 
-async function deleteAiConversation(): Promise<void> {
-  if (!activeConversationId) return;
+async function deleteAiConversation(id?: string): Promise<void> {
+  const conversationId = id ?? activeConversationId;
+  if (!conversationId) return;
   if (!window.confirm('Delete this conversation? This cannot be undone.')) return;
-  const id = activeConversationId;
   try {
     if (aiStreaming) await window.ai.stop();
-    const res = await window.ai.deleteConversation(id);
+    const res = await window.ai.deleteConversation(conversationId);
     if (!res.ok) {
       showAiError(res.error || 'Could not delete the conversation.');
       return;
     }
-    activeConversationId = null;
-    aiMessages = [];
-    aiStreaming = false;
-    aiStreamingText = '';
-    aiActiveToolCall = null;
+    if (activeConversationId === conversationId) {
+      activeConversationId = null;
+      aiMessages = [];
+      aiStreaming = false;
+      aiStreamingText = '';
+      aiActiveToolCall = null;
+    }
     await loadConversations();
     renderAi();
   } catch (err) {
@@ -2782,20 +2963,10 @@ async function stopAi(): Promise<void> {
   await window.ai.stop();
 }
 
-async function saveAiAsNote(content: string): Promise<void> {
+function saveAiAsNote(content: string): void {
   const body = content.trim();
   if (!body) return;
-  try {
-    const res = await window.notes.create({ name: aiNoteTitle(body), content: body });
-    if (res.ok) {
-      setMessage(`Saved to notes: ${res.note.name}`, 'success');
-    } else {
-      showAiError(res.error || 'Could not save the note.');
-    }
-  } catch (err) {
-    showAiError('Could not save the note.');
-    console.error(err);
-  }
+  openAiNoteModal(body);
 }
 
 /** Derives a note title from an AI response: first meaningful line. */
@@ -2807,6 +2978,61 @@ function aiNoteTitle(content: string): string {
     ?.replace(/^[#>*`\-]+\s*/, '')
     .trim();
   return first ? first : 'AI note';
+}
+
+function updateAiNoteTitleCount(): void {
+  aiNoteTitleCount.textContent = String(aiNoteTitleInput.value.length);
+}
+
+/** Opens the "save to note" prompt, pre-filling a title from the message. */
+function openAiNoteModal(content: string): void {
+  pendingAiNoteContent = content;
+  aiNoteTitleInput.value = aiNoteTitle(content).slice(0, 200);
+  aiNoteFormError.textContent = '';
+  updateAiNoteTitleCount();
+  aiNoteModal.classList.remove('hidden');
+  aiNoteModal.classList.add('flex');
+  aiNoteTitleInput.focus();
+  aiNoteTitleInput.select();
+}
+
+function closeAiNoteModal(): void {
+  aiNoteModal.classList.add('hidden');
+  aiNoteModal.classList.remove('flex');
+  pendingAiNoteContent = null;
+}
+
+async function handleAiNoteSubmit(e: Event): Promise<void> {
+  e.preventDefault();
+  aiNoteFormError.textContent = '';
+
+  const name = aiNoteTitleInput.value.trim();
+  if (name === '') {
+    aiNoteFormError.textContent = 'Note title is required.';
+    aiNoteTitleInput.focus();
+    return;
+  }
+  const content = pendingAiNoteContent ?? '';
+  if (content === '') {
+    aiNoteFormError.textContent = 'Nothing to save.';
+    return;
+  }
+
+  aiNoteSaveBtn.disabled = true;
+  try {
+    const res = await window.notes.create({ name, content });
+    if (res.ok) {
+      closeAiNoteModal();
+      setMessage(`Saved to notes: ${res.note.name}`, 'success');
+    } else {
+      aiNoteFormError.textContent = res.error || 'Could not save the note.';
+    }
+  } catch (err) {
+    aiNoteFormError.textContent = 'Could not save the note.';
+    console.error(err);
+  } finally {
+    aiNoteSaveBtn.disabled = false;
+  }
 }
 
 async function handleAiFileSelect(): Promise<void> {
@@ -2945,6 +3171,13 @@ noteModal.addEventListener('click', (e) => {
 });
 noteContentInput.addEventListener('input', updateNoteCharCount);
 
+aiNoteForm.addEventListener('submit', (e) => void handleAiNoteSubmit(e));
+aiNoteCancelBtn.addEventListener('click', closeAiNoteModal);
+aiNoteModal.addEventListener('click', (e) => {
+  if (e.target === aiNoteModal) closeAiNoteModal();
+});
+aiNoteTitleInput.addEventListener('input', updateAiNoteTitleCount);
+
 // ---- Folder wiring ----
 
 folderNewBtn.addEventListener('click', () => openFolderModal('create', null, null));
@@ -3050,15 +3283,56 @@ aiTemperature.addEventListener('change', () => {
 });
 
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape') return;
-  if (!modal.classList.contains('hidden')) {
-    closeLinkModal();
-  } else if (!noteModal.classList.contains('hidden')) {
-    closeNoteModal();
-  } else if (!folderModal.classList.contains('hidden')) {
-    closeFolderModal();
-  } else if (settingsOpen) {
-    setSettingsOpen(false);
+  // Escape: close the top-most modal or the settings panel.
+  if (e.key === 'Escape') {
+    if (!modal.classList.contains('hidden')) {
+      closeLinkModal();
+    } else if (!noteModal.classList.contains('hidden')) {
+      closeNoteModal();
+    } else if (!aiNoteModal.classList.contains('hidden')) {
+      closeAiNoteModal();
+    } else if (!folderModal.classList.contains('hidden')) {
+      closeFolderModal();
+    } else if (settingsOpen) {
+      setSettingsOpen(false);
+    }
+    return;
+  }
+
+  // F2: rename the selected note (inline) or folder (modal).
+  if (e.key === 'F2') {
+    if (
+      modal.classList.contains('hidden') &&
+      noteModal.classList.contains('hidden') &&
+      folderModal.classList.contains('hidden') &&
+      mode === 'notes'
+    ) {
+      e.preventDefault();
+      if (selectedFolderId !== null) {
+        const folder = folders.find((f) => f.id === selectedFolderId);
+        if (folder) openFolderModal('rename', folder.id, null);
+      } else {
+        const note = notes.find((n) => n.id === selectedNoteId);
+        if (note) {
+          noteTitle.focus();
+          noteTitle.select();
+        }
+      }
+    }
+    return;
+  }
+
+  // Ctrl/Cmd+R: re-check all links (instead of reloading the app).
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r') {
+    if (
+      modal.classList.contains('hidden') &&
+      noteModal.classList.contains('hidden') &&
+      folderModal.classList.contains('hidden') &&
+      mode === 'links'
+    ) {
+      e.preventDefault();
+      void refreshAllLinks();
+    }
   }
 });
 

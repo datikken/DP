@@ -1546,7 +1546,7 @@ export function listMessages(conversationId: string): AiMessageListResult {
   const database = getDb();
   const rows = database
     .prepare(
-      `SELECT ${MESSAGE_COLUMNS} FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, id ASC`
+      `SELECT ${MESSAGE_COLUMNS} FROM messages WHERE conversation_id = ? ORDER BY rowid ASC`
     )
     .all([conversationId]) as unknown as MessageRow[];
   return { ok: true, messages: rows.map(toAiMessage) };
