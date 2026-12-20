@@ -1,4 +1,5 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, shell, Tray } from 'electron';
+import { randomUUID } from 'node:crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
@@ -23,18 +24,43 @@ import {
   createNote,
   updateNote,
   deleteNote,
+  listFolders,
+  createFolder,
+  renameFolder,
+  moveFolder,
+  deleteFolder,
+  listConversations,
+  getConversation,
+  createConversation,
+  renameConversation,
+  deleteConversation,
+  touchConversation,
+  listMessages,
+  appendMessage,
+  messageCount,
 } from './database';
 import { checkUrlStatus } from './checker';
+import { autoTitle, runAgent } from './ai';
+import {
+  getAiSettings,
+  saveAiApiKey,
+  saveAiModel,
+  saveAiReadOnly,
+  saveAiTemperature,
+} from './ai-settings';
 import { importLegacyData } from './migrate-legacy';
 import { clearSession, loadSession, saveSession } from './session';
 import { createTrayIcon } from './tray-icon';
 import type {
+  AiEvent,
+  AiMessage,
   AuthResult,
   LinkCreateInput,
   LinkCheckResult,
   LinkUpdateInput,
   NoteCreateInput,
   NoteUpdateInput,
+  ToolCall,
 } from './types';
 
 /**
@@ -71,6 +97,22 @@ let flushResolved = false;
 let currentUserId: string 
 | null = null;
 let currentUsername: string | null = null;
+
+/** The in-flight AI turn, if any. Only one turn may run at a time. */
+let activeAiRun: { controller: AbortController; conversationId: string } | null = null;
+/** Pending destructive-tool approval; resolved by `ai:resolveApproval`. */
+let pendingApproval: { resolve: (approved: boolean) => void } | null = null;
+
+/** A SQLite `datetime('now')`-shaped timestamp for message rows. */
+function dbNow(): string {
+  return new Date().toISOString().replace('T', ' ').slice(0, 19);
+}
+
+function emitAiEvent(event: AiEvent): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('ai:event', event);
+  }
+}
 
 function setCurrentUser(user: { id: string; username: string } | null): void {
   currentUserId = user ? user.id : null;
@@ -208,6 +250,9 @@ function updateTrayMenu(): void {
  * user, then sends the window back to the sign-in page.
  */
 function logout(): void {
+  if (activeAiRun) activeAiRun.controller.abort();
+  activeAiRun = null;
+  pendingApproval = null;
   setCurrentUser(null);
   clearSession();
 
@@ -509,6 +554,242 @@ ipcMain.handle('note:delete', (_event, { id }: { id: string }) => {
     return { ok: false, error: 'Not authenticated.' };
   }
   return deleteNote(userId, id);
+});
+
+// ---- IPC handlers for folder CRUD ----
+
+ipcMain.handle('folder:list', () => {
+  const userId = requireUser();
+  if (userId === null) {
+    return { ok: false, error: 'Not authenticated.' };
+  }
+  return listFolders(userId);
+});
+
+ipcMain.handle(
+  'folder:create',
+  (_event, { name, parentId }: { name: string; parentId: string | null }) => {
+    const userId = requireUser();
+    if (userId === null) {
+      return { ok: false, error: 'Not authenticated.' };
+    }
+    return createFolder(userId, name, parentId);
+  }
+);
+
+ipcMain.handle(
+  'folder:rename',
+  (_event, { id, name }: { id: string; name: string }) => {
+    const userId = requireUser();
+    if (userId === null) {
+      return { ok: false, error: 'Not authenticated.' };
+    }
+    return renameFolder(userId, id, name);
+  }
+);
+
+ipcMain.handle(
+  'folder:move',
+  (_event, { id, parentId }: { id: string; parentId: string | null }) => {
+    const userId = requireUser();
+    if (userId === null) {
+      return { ok: false, error: 'Not authenticated.' };
+    }
+    return moveFolder(userId, id, parentId);
+  }
+);
+
+ipcMain.handle('folder:delete', (_event, { id }: { id: string }) => {
+  const userId = requireUser();
+  if (userId === null) {
+    return { ok: false, error: 'Not authenticated.' };
+  }
+  return deleteFolder(userId, id);
+});
+
+// ---- IPC handlers for the AI feature ----
+
+ipcMain.handle('ai:getSettings', () => getAiSettings());
+
+ipcMain.handle('ai:saveApiKey', (_event, { key }: { key: string }) => {
+  saveAiApiKey(key);
+  return { ok: true };
+});
+
+ipcMain.handle('ai:saveModel', (_event, { model }: { model: string }) => {
+  saveAiModel(model);
+  return { ok: true };
+});
+
+ipcMain.handle('ai:saveTemperature', (_event, { temperature }: { temperature: number }) => {
+  saveAiTemperature(temperature);
+  return { ok: true };
+});
+
+ipcMain.handle('ai:saveReadOnly', (_event, { readOnly }: { readOnly: boolean }) => {
+  saveAiReadOnly(Boolean(readOnly));
+  return { ok: true };
+});
+
+ipcMain.handle('ai:listConversations', () => {
+  const userId = requireUser();
+  if (userId === null) return { ok: false, error: 'Not authenticated.' };
+  return listConversations(userId);
+});
+
+ipcMain.handle('ai:createConversation', () => {
+  const userId = requireUser();
+  if (userId === null) return { ok: false, error: 'Not authenticated.' };
+  return createConversation(userId);
+});
+
+ipcMain.handle(
+  'ai:renameConversation',
+  (_event, { id, title }: { id: string; title: string }) => {
+    const userId = requireUser();
+    if (userId === null) return { ok: false, error: 'Not authenticated.' };
+    const trimmed = String(title).trim();
+    if (!trimmed) return { ok: false, error: 'Title is required.' };
+    return renameConversation(userId, id, trimmed);
+  }
+);
+
+ipcMain.handle('ai:deleteConversation', (_event, { id }: { id: string }) => {
+  const userId = requireUser();
+  if (userId === null) return { ok: false, error: 'Not authenticated.' };
+
+  if (activeAiRun && activeAiRun.conversationId === id) {
+    activeAiRun.controller.abort();
+  }
+  return deleteConversation(userId, id);
+});
+
+ipcMain.handle('ai:listMessages', (_event, { conversationId }: { conversationId: string }) => {
+  const userId = requireUser();
+  if (userId === null) return { ok: false, error: 'Not authenticated.' };
+  const conversation = getConversation(userId, conversationId);
+  if (!conversation.ok) return { ok: false, error: conversation.error };
+  return listMessages(conversationId);
+});
+
+/** Starts a chat turn. Runs the agent loop in the background and streams events. */
+ipcMain.handle(
+  'ai:send',
+  (_event, { text, conversationId }: { text: string; conversationId: string | null }) => {
+    const userId = requireUser();
+    if (userId === null) return { ok: false, error: 'Not authenticated.' };
+
+    const settings = getAiSettings();
+    if (!settings.apiKey) {
+      return { ok: false, error: 'Add your DeepSeek API key in Settings first.' };
+    }
+    if (activeAiRun) {
+      return { ok: false, error: 'A conversation is already running.' };
+    }
+    const content = String(text ?? '').trim();
+    if (!content) {
+      return { ok: false, error: 'Message is empty.' };
+    }
+
+    let conversationIdFinal = conversationId ?? null;
+    if (!conversationIdFinal) {
+      const created = createConversation(userId);
+      if (!created.ok) return { ok: false, error: created.error };
+      conversationIdFinal = created.conversation.id;
+    } else {
+      const existing = getConversation(userId, conversationIdFinal);
+      if (!existing.ok) return { ok: false, error: existing.error };
+    }
+
+    if (messageCount(conversationIdFinal) === 0) {
+      renameConversation(userId, conversationIdFinal, autoTitle(content));
+    }
+
+    const userMessage: AiMessage = {
+      id: randomUUID(),
+      conversationId: conversationIdFinal,
+      role: 'user',
+      content,
+      toolCalls: [],
+      toolCallId: null,
+      toolName: null,
+      createdAt: dbNow(),
+    };
+    appendMessage(userMessage);
+    touchConversation(userId, conversationIdFinal);
+
+    const priorRes = listMessages(conversationIdFinal);
+    const prior = priorRes.ok ? priorRes.messages : [userMessage];
+
+    const controller = new AbortController();
+    activeAiRun = { controller, conversationId: conversationIdFinal };
+
+    void (async () => {
+      try {
+        await runAgent({
+          userId,
+          apiKey: settings.apiKey,
+          model: settings.model,
+          temperature: settings.temperature,
+          readOnly: settings.readOnly,
+          conversationId: conversationIdFinal,
+          messages: prior,
+          signal: controller.signal,
+          onDelta: (textDelta) => {
+            emitAiEvent({ type: 'delta', conversationId: conversationIdFinal, text: textDelta });
+          },
+          onAssistant: async (message) => {
+            appendMessage(message);
+            touchConversation(userId, conversationIdFinal);
+            emitAiEvent({ type: 'assistant', conversationId: conversationIdFinal, message });
+          },
+          onToolStart: (call: ToolCall) => {
+            emitAiEvent({ type: 'tool-start', conversationId: conversationIdFinal, call });
+          },
+          onToolResult: async (message) => {
+            appendMessage(message);
+            touchConversation(userId, conversationIdFinal);
+            emitAiEvent({ type: 'tool-result', conversationId: conversationIdFinal, message });
+          },
+          approve: (call: ToolCall) => {
+            emitAiEvent({ type: 'approval', conversationId: conversationIdFinal, call });
+            return new Promise<boolean>((resolve) => {
+              pendingApproval = { resolve };
+            });
+          },
+        });
+      } catch (err) {
+        emitAiEvent({
+          type: 'error',
+          conversationId: conversationIdFinal,
+          message: err instanceof Error ? err.message : 'Something went wrong.',
+        });
+      } finally {
+        emitAiEvent({ type: 'done', conversationId: conversationIdFinal });
+        activeAiRun = null;
+        pendingApproval = null;
+      }
+    })();
+
+    return { ok: true, conversationId: conversationIdFinal, userMessage };
+  }
+);
+
+ipcMain.handle('ai:stop', () => {
+  if (activeAiRun) {
+    activeAiRun.controller.abort();
+  }
+  const pending = pendingApproval;
+  pendingApproval = null;
+  if (pending) pending.resolve(false);
+  return { ok: true };
+});
+
+ipcMain.handle('ai:resolveApproval', (_event, { approved }: { approved: boolean }) => {
+  const pending = pendingApproval;
+  pendingApproval = null;
+  if (pending) pending.resolve(Boolean(approved));
+  return { ok: true };
 });
 
 ipcMain.handle('clipboard:writeText', (_event, { text }: { text: string }) => {

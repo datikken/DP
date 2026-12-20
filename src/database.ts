@@ -6,7 +6,16 @@ import * as path from 'path';
 import { Database } from 'node-sqlite3-wasm';
 import bcrypt from 'bcryptjs';
 import type {
+  AiMessage,
+  AiConversationListResult,
+  AiConversationResult,
+  AiMessageListResult,
   AuthResult,
+  Conversation,
+  Folder,
+  FolderDeleteResult,
+  FolderListResult,
+  FolderResult,
   Link,
   LinkCreateInput,
   LinkDeleteResult,
@@ -19,8 +28,9 @@ import type {
   NoteListResult,
   NoteResult,
   NoteUpdateInput,
+  ToolCall,
 } from './types';
-import { NOTE_CONTENT_MAX, NOTE_NAME_MAX } from './types';
+import { FOLDER_NAME_MAX, NOTE_CONTENT_MAX, NOTE_NAME_MAX } from './types';
 import { validateUrl } from './validation';
 
 let db: Database | null = null;
@@ -40,7 +50,14 @@ const LINK_COLUMNS =
  */
 const LINK_ORDER = 'pinned DESC, position ASC, id ASC';
 
-const BACKUP_TABLES = ['users', 'links', 'notes'] as const;
+/** Tables included in a SQL backup, in export order (parents before children). */
+const BACKUP_TABLES = ['users', 'folders', 'links', 'notes'] as const;
+
+/**
+ * Tables every backup must contain. `folders` is deliberately absent so backups
+ * created before folders existed still import (their notes are then un-filed).
+ */
+const REQUIRED_BACKUP_TABLES: ReadonlyArray<string> = ['users', 'links', 'notes'];
 
 export function initDatabase(): Database {
   const dbPath = path.join(app.getPath('userData'), 'app.db');
@@ -70,24 +87,67 @@ export function initDatabase(): Database {
 
         CREATE INDEX IF NOT EXISTS idx_links_user_id ON links(user_id);
 
+    CREATE TABLE IF NOT EXISTS folders (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      parent_id TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (parent_id) REFERENCES folders(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_folders_user_id ON folders(user_id);
+    CREATE INDEX IF NOT EXISTS idx_folders_parent_id ON folders(parent_id);
+
     CREATE TABLE IF NOT EXISTS notes (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
       name TEXT NOT NULL,
       content TEXT NOT NULL DEFAULT '',
+      folder_id TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (folder_id) REFERENCES folders(id) ON DELETE SET NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_notes_user_id ON notes(user_id);
+    CREATE INDEX IF NOT EXISTS idx_notes_user_updated ON notes(user_id, updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS conversations (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      title TEXT,
+      source_note_id TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
 
-    CREATE INDEX IF NOT EXISTS idx_notes_user_id ON notes(user_id);
-    CREATE INDEX IF NOT EXISTS idx_notes_user_updated ON notes(user_id, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_conversations_user ON conversations(user_id, updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS messages (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      content TEXT NOT NULL DEFAULT '',
+      tool_calls TEXT,
+      tool_call_id TEXT,
+      tool_name TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, created_at ASC, id ASC);
   `);
 
   migrateLinksUrlShortNullable();
   migrateLinksPinnedAndPosition();
   migrateLinksRenameShortUrlToName();
   migrateToUuidPrimaryKeys();
+  migrateNotesFolderColumn();
 
   return db;
 }
@@ -227,6 +287,28 @@ function migrateLinksPinnedAndPosition(): void {
 
     database.exec('CREATE INDEX IF NOT EXISTS idx_links_user_order ON links(user_id, pinned, position)');
   }
+}
+
+/**
+ * Adds the `folder_id` column to the notes table for databases created before
+ * folders were introduced. New databases get the column from the initial
+ * schema; existing ones are patched in place with a nullable column whose
+ * foreign key points at `folders`. Deleting a folder un-files (sets NULL)
+ * rather than deleting its notes.
+ */
+function migrateNotesFolderColumn(): void {
+  const database = getDb();
+  const columns = database
+    .prepare('PRAGMA table_info(notes)')
+    .all() as unknown as Array<{ name: string }>;
+  if (!columns.some((c) => c.name === 'folder_id')) {
+    database.exec(
+      'ALTER TABLE notes ADD COLUMN folder_id TEXT REFERENCES folders(id) ON DELETE SET NULL'
+    );
+  }
+  // The index is created here (not in the initial schema) so it is only built
+  // once the column is guaranteed to exist, for both fresh and upgraded DBs.
+  database.exec('CREATE INDEX IF NOT EXISTS idx_notes_folder_id ON notes(folder_id)');
 }
 
 /**
@@ -547,7 +629,8 @@ function validateBackupStatement(statement: string): string | null {
   const sql = stripLeadingSqlComments(statement).replace(/;\s*$/, '').trim();
   if (!sql) return null;
 
-  const tableName = '(?:"(users|links|notes)"|`(users|links|notes)`|\\[(users|links|notes)\\]|(users|links|notes))';
+  const tableName =
+    '(?:"(users|folders|links|notes)"|`(users|folders|links|notes)`|\\[(users|folders|links|notes)\\]|(users|folders|links|notes))';
   const table = (match: RegExpMatchArray): string =>
     match[1] || match[2] || match[3] || match[4];
 
@@ -603,13 +686,19 @@ export function importDatabaseSql(sql: string): void {
       }
     }
 
-    for (const table of BACKUP_TABLES) {
+    for (const table of REQUIRED_BACKUP_TABLES) {
       if (!createdTables.has(table)) {
         throw new Error(`The SQL backup is missing the ${table} table.`);
       }
       if (!droppedTables.has(table)) {
         throw new Error(`The SQL backup does not replace the ${table} table.`);
       }
+    }
+
+    // `folders` is optional: newer backups include it, older ones predate it.
+    // If only one of CREATE/DROP is present the file is malformed.
+    if (createdTables.has('folders') !== droppedTables.has('folders')) {
+      throw new Error('The SQL backup has an incomplete folders table.');
     }
 
     for (const table of [...BACKUP_TABLES].reverse()) {
@@ -624,6 +713,7 @@ export function importDatabaseSql(sql: string): void {
 
     const requiredColumns: Record<(typeof BACKUP_TABLES)[number], string[]> = {
       users: ['id', 'username', 'password_hash', 'created_at'],
+      folders: ['id', 'user_id', 'name', 'parent_id', 'created_at', 'updated_at'],
       links: [
         'id',
         'user_id',
@@ -636,7 +726,7 @@ export function importDatabaseSql(sql: string): void {
         'pinned',
         'position',
       ],
-      notes: ['id', 'user_id', 'name', 'content', 'created_at', 'updated_at'],
+      notes: ['id', 'user_id', 'name', 'content', 'folder_id', 'created_at', 'updated_at'],
     };
     for (const table of BACKUP_TABLES) {
       const columns = database.all(`PRAGMA table_info(${quoteIdentifier(table)})`) as Array<{
@@ -650,15 +740,20 @@ export function importDatabaseSql(sql: string): void {
 
     database.exec(`
       CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username);
+      CREATE INDEX IF NOT EXISTS idx_folders_user_id ON folders(user_id);
+      CREATE INDEX IF NOT EXISTS idx_folders_parent_id ON folders(parent_id);
       CREATE INDEX IF NOT EXISTS idx_links_user_id ON links(user_id);
       CREATE INDEX IF NOT EXISTS idx_links_user_order ON links(user_id, pinned, position);
       CREATE INDEX IF NOT EXISTS idx_notes_user_id ON notes(user_id);
       CREATE INDEX IF NOT EXISTS idx_notes_user_updated ON notes(user_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_notes_folder_id ON notes(folder_id);
     `);
 
     const violations = database.all('PRAGMA foreign_key_check');
     if (violations.length > 0) {
-      throw new Error('The SQL backup contains links or notes for missing users.');
+      throw new Error(
+        'The SQL backup contains links, notes, or folders for missing users.'
+      );
     }
     database.exec('COMMIT');
   } catch (err) {
@@ -984,7 +1079,7 @@ export function deleteLink(userId: string, id: string): LinkDeleteResult {
 
 // ---- Note CRUD (all scoped to the owning user) ----
 
-const NOTE_COLUMNS = 'id, user_id, name, content, created_at, updated_at';
+const NOTE_COLUMNS = 'id, user_id, name, content, folder_id, created_at, updated_at';
 
 /**
  * Ordering for the notes list: most recently edited first, with id as a stable
@@ -1021,6 +1116,24 @@ function validateNoteFields(input: { name?: unknown; content?: unknown }): NoteF
   return { ok: true, name, content };
 }
 
+/**
+ * Resolves a caller-supplied folder id to a valid value: `null`/empty means
+ * unfiled; otherwise the folder must exist and belong to the same user.
+ */
+function resolveNoteFolderId(
+  userId: string,
+  value: unknown
+): { ok: true; folderId: string | null } | { ok: false; error: string } {
+  if (value === undefined || value === null || value === '') {
+    return { ok: true, folderId: null };
+  }
+  const folder = getFolder(userId, String(value));
+  if (!folder.ok) {
+    return { ok: false, error: folder.error };
+  }
+  return { ok: true, folderId: folder.folder.id };
+}
+
 export function listNotes(userId: string): NoteListResult {
   const database = getDb();
   const rows = database
@@ -1046,11 +1159,18 @@ export function createNote(userId: string, input: NoteCreateInput): NoteResult {
     return { ok: false, error: fields.error };
   }
 
+  const folderId = resolveNoteFolderId(userId, input?.folder_id);
+  if (!folderId.ok) {
+    return { ok: false, error: folderId.error };
+  }
+
   const database = getDb();
   const id = randomUUID();
   database
-    .prepare('INSERT INTO notes (id, user_id, name, content) VALUES (?, ?, ?, ?)')
-    .run([id, userId, fields.name, fields.content]);
+    .prepare(
+      'INSERT INTO notes (id, user_id, name, content, folder_id) VALUES (?, ?, ?, ?, ?)'
+    )
+    .run([id, userId, fields.name, fields.content, folderId.folderId]);
 
   return getNote(userId, id);
 }
@@ -1070,14 +1190,23 @@ export function updateNote(
     return { ok: false, error: fields.error };
   }
 
+  // `folder_id` is optional on update: omit it to keep the current folder.
+  const folderId =
+    input?.folder_id === undefined
+      ? { ok: true as const, folderId: existing.note.folder_id }
+      : resolveNoteFolderId(userId, input.folder_id);
+  if (!folderId.ok) {
+    return { ok: false, error: folderId.error };
+  }
+
   const database = getDb();
   database
     .prepare(
       `UPDATE notes
-         SET name = ?, content = ?, updated_at = datetime('now')
+         SET name = ?, content = ?, folder_id = ?, updated_at = datetime('now')
        WHERE id = ? AND user_id = ?`
     )
-    .run([fields.name, fields.content, id, userId]);
+    .run([fields.name, fields.content, folderId.folderId, id, userId]);
 
   return getNote(userId, id);
 }
@@ -1092,4 +1221,361 @@ export function deleteNote(userId: string, id: string): NoteDeleteResult {
     return { ok: false, error: 'Note not found.' };
   }
   return { ok: true, id };
+}
+
+// ---- Folder CRUD (all scoped to the owning user) ----
+
+const FOLDER_COLUMNS = 'id, user_id, name, parent_id, created_at, updated_at';
+
+/** Folders sort by name (case-insensitive), then id for stability. */
+const FOLDER_ORDER = 'name COLLATE NOCASE ASC, id ASC';
+
+function validateFolderName(
+  name: unknown
+): { ok: true; name: string } | { ok: false; error: string } {
+  const trimmed = String(name ?? '').trim();
+  if (trimmed === '') {
+    return { ok: false, error: 'Folder name is required.' };
+  }
+  if (trimmed.length > FOLDER_NAME_MAX) {
+    return {
+      ok: false,
+      error: `Folder name must be at most ${FOLDER_NAME_MAX} characters.`,
+    };
+  }
+  return { ok: true, name: trimmed };
+}
+
+export function listFolders(userId: string): FolderListResult {
+  const database = getDb();
+  const rows = database
+    .prepare(`SELECT ${FOLDER_COLUMNS} FROM folders WHERE user_id = ? ORDER BY ${FOLDER_ORDER}`)
+    .all([userId]) as unknown as Folder[];
+  return { ok: true, folders: rows };
+}
+
+export function getFolder(userId: string, id: string): FolderResult {
+  const database = getDb();
+  const row = database
+    .prepare(`SELECT ${FOLDER_COLUMNS} FROM folders WHERE id = ? AND user_id = ?`)
+    .get([id, userId]) as unknown as Folder | null;
+  if (!row) {
+    return { ok: false, error: 'Folder not found.' };
+  }
+  return { ok: true, folder: row };
+}
+
+/** The folder id and every descendant id, for move cycle detection. */
+function descendantFolderIds(userId: string, id: string): Set<string> {
+  const database = getDb();
+  const result = new Set<string>();
+  const stack = [id];
+  while (stack.length > 0) {
+    const current = stack.pop() as string;
+    const children = database
+      .prepare('SELECT id FROM folders WHERE parent_id = ? AND user_id = ?')
+      .all([current, userId]) as unknown as Array<{ id: string }>;
+    for (const child of children) {
+      const childId = String(child.id);
+      if (!result.has(childId)) {
+        result.add(childId);
+        stack.push(childId);
+      }
+    }
+  }
+  return result;
+}
+
+export function createFolder(
+  userId: string,
+  name: unknown,
+  parentId: string | null
+): FolderResult {
+  const validated = validateFolderName(name);
+  if (!validated.ok) {
+    return { ok: false, error: validated.error };
+  }
+
+  let parent: string | null = null;
+  if (parentId !== null && parentId !== undefined && parentId !== '') {
+    const existing = getFolder(userId, String(parentId));
+    if (!existing.ok) {
+      return { ok: false, error: existing.error };
+    }
+    parent = existing.folder.id;
+  }
+
+  const database = getDb();
+  const id = randomUUID();
+  database
+    .prepare('INSERT INTO folders (id, user_id, name, parent_id) VALUES (?, ?, ?, ?)')
+    .run([id, userId, validated.name, parent]);
+
+  return getFolder(userId, id);
+}
+
+export function renameFolder(userId: string, id: string, name: unknown): FolderResult {
+  const existing = getFolder(userId, id);
+  if (!existing.ok) {
+    return existing;
+  }
+  const validated = validateFolderName(name);
+  if (!validated.ok) {
+    return { ok: false, error: validated.error };
+  }
+
+  const database = getDb();
+  database
+    .prepare(
+      "UPDATE folders SET name = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?"
+    )
+    .run([validated.name, id, userId]);
+
+  return getFolder(userId, id);
+}
+
+export function moveFolder(
+  userId: string,
+  id: string,
+  parentId: string | null
+): FolderResult {
+  const existing = getFolder(userId, id);
+  if (!existing.ok) {
+    return existing;
+  }
+
+  let parent: string | null = null;
+  if (parentId === undefined || parentId === null || parentId === '') {
+    parent = null;
+  } else {
+    const target = getFolder(userId, String(parentId));
+    if (!target.ok) {
+      return { ok: false, error: target.error };
+    }
+    parent = target.folder.id;
+  }
+
+  // A folder must never contain itself or one of its descendants.
+  if (parent !== null) {
+    if (parent === id) {
+      return { ok: false, error: 'A folder cannot be moved into itself.' };
+    }
+    if (descendantFolderIds(userId, id).has(parent)) {
+      return {
+        ok: false,
+        error: 'A folder cannot be moved into one of its own subfolders.',
+      };
+    }
+  }
+
+  const database = getDb();
+  database
+    .prepare(
+      "UPDATE folders SET parent_id = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?"
+    )
+    .run([parent, id, userId]);
+
+  return getFolder(userId, id);
+}
+
+/**
+ * Deletes a folder. Subfolders are removed recursively (ON DELETE CASCADE);
+ * notes inside the folder or any removed subfolder are un-filed, not deleted
+ * (ON DELETE SET NULL).
+ */
+export function deleteFolder(userId: string, id: string): FolderDeleteResult {
+  const existing = getFolder(userId, id);
+  if (!existing.ok) {
+    return { ok: false, error: existing.error };
+  }
+
+  const database = getDb();
+  database.prepare('DELETE FROM folders WHERE id = ? AND user_id = ?').run([id, userId]);
+  return { ok: true, id };
+}
+
+// ---- AI conversations & messages ----
+
+const CONVERSATION_COLUMNS = 'id, user_id, title, source_note_id, created_at, updated_at';
+const MESSAGE_COLUMNS = 'id, conversation_id, role, content, tool_calls, tool_call_id, tool_name, created_at';
+
+interface ConversationRow {
+  id: string;
+  user_id: string;
+  title: string | null;
+  source_note_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface MessageRow {
+  id: string;
+  conversation_id: string;
+  role: string;
+  content: string;
+  tool_calls: string | null;
+  tool_call_id: string | null;
+  tool_name: string | null;
+  created_at: string;
+}
+
+function toConversation(row: ConversationRow): Conversation {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    title: row.title,
+    sourceNoteId: row.source_note_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function toolCallsToJson(calls: ToolCall[]): string | null {
+  if (calls.length === 0) return null;
+  return JSON.stringify(
+    calls.map((call) => ({
+      id: call.id,
+      name: call.name,
+      arguments: call.arguments,
+    }))
+  );
+}
+
+function toolCallsFromJson(json: string | null): ToolCall[] {
+  if (!json) return [];
+  try {
+    const parsed = JSON.parse(json) as Array<{
+      id: unknown;
+      name: unknown;
+      arguments: unknown;
+    }>;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (c): c is { id: string; name: string; arguments: string } =>
+          typeof c?.id === 'string' &&
+          typeof c?.name === 'string' &&
+          typeof c?.arguments === 'string'
+      )
+      .map((c) => ({ id: c.id, name: c.name, arguments: c.arguments }));
+  } catch {
+    return [];
+  }
+}
+
+function toAiMessage(row: MessageRow): AiMessage {
+  return {
+    id: String(row.id),
+    conversationId: String(row.conversation_id),
+    role: row.role as AiMessage['role'],
+    content: row.content,
+    toolCalls: toolCallsFromJson(row.tool_calls),
+    toolCallId: row.tool_call_id,
+    toolName: row.tool_name,
+    createdAt: row.created_at,
+  };
+}
+
+export function listConversations(userId: string): AiConversationListResult {
+  const database = getDb();
+  const rows = database
+    .prepare(
+      `SELECT ${CONVERSATION_COLUMNS} FROM conversations WHERE user_id = ? ORDER BY updated_at DESC`
+    )
+    .all([userId]) as unknown as ConversationRow[];
+  return { ok: true, conversations: rows.map(toConversation) };
+}
+
+export function getConversation(userId: string, id: string): AiConversationResult {
+  const database = getDb();
+  const row = database
+    .prepare(`SELECT ${CONVERSATION_COLUMNS} FROM conversations WHERE id = ? AND user_id = ?`)
+    .get([id, userId]) as unknown as ConversationRow | null;
+  if (!row) return { ok: false, error: 'Conversation not found.' };
+  return { ok: true, conversation: toConversation(row) };
+}
+
+export function createConversation(
+  userId: string,
+  sourceNoteId: string | null = null
+): AiConversationResult {
+  const database = getDb();
+  const id = randomUUID();
+  database
+    .prepare(
+      'INSERT INTO conversations (id, user_id, title, source_note_id) VALUES (?, ?, ?, ?)'
+    )
+    .run([id, userId, null, sourceNoteId]);
+  return getConversation(userId, id);
+}
+
+export function renameConversation(
+  userId: string,
+  id: string,
+  title: string
+): AiConversationResult {
+  const database = getDb();
+  const info = database
+    .prepare(
+      "UPDATE conversations SET title = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?"
+    )
+    .run([title, id, userId]);
+  if (Number(info.changes) === 0) return { ok: false, error: 'Conversation not found.' };
+  return getConversation(userId, id);
+}
+
+export function touchConversation(userId: string, id: string): void {
+  const database = getDb();
+  database
+    .prepare(
+      "UPDATE conversations SET updated_at = datetime('now') WHERE id = ? AND user_id = ?"
+    )
+    .run([id, userId]);
+}
+
+export function deleteConversation(userId: string, id: string): { ok: true } | { ok: false; error: string } {
+  const database = getDb();
+  const info = database
+    .prepare('DELETE FROM conversations WHERE id = ? AND user_id = ?')
+    .run([id, userId]);
+  if (Number(info.changes) === 0) return { ok: false, error: 'Conversation not found.' };
+  return { ok: true };
+}
+
+export function listMessages(conversationId: string): AiMessageListResult {
+  const database = getDb();
+  const rows = database
+    .prepare(
+      `SELECT ${MESSAGE_COLUMNS} FROM messages WHERE conversation_id = ? ORDER BY created_at ASC, id ASC`
+    )
+    .all([conversationId]) as unknown as MessageRow[];
+  return { ok: true, messages: rows.map(toAiMessage) };
+}
+
+export function appendMessage(message: AiMessage): void {
+  const database = getDb();
+  database
+    .prepare(
+      `INSERT INTO messages
+        (id, conversation_id, role, content, tool_calls, tool_call_id, tool_name, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run([
+      message.id,
+      message.conversationId,
+      message.role,
+      message.content,
+      toolCallsToJson(message.toolCalls),
+      message.toolCallId,
+      message.toolName,
+      message.createdAt,
+    ]);
+}
+
+export function messageCount(conversationId: string): number {
+  const database = getDb();
+  const row = database
+    .prepare('SELECT COUNT(*) AS count FROM messages WHERE conversation_id = ?')
+    .get([conversationId]) as unknown as { count: number };
+  return Number(row.count);
 }

@@ -1,7 +1,16 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  AiConversationListResult,
+  AiConversationResult,
+  AiEvent,
+  AiMessageListResult,
+  AiSendResult,
+  AiSettings,
   AuthResult,
   DatabaseBackupResult,
+  FolderDeleteResult,
+  FolderListResult,
+  FolderResult,
   LinkCheckResult,
   LinkCreateInput,
   LinkDeleteResult,
@@ -66,9 +75,52 @@ const notesApi = {
     ipcRenderer.invoke('note:delete', { id }),
 };
 
+const foldersApi = {
+  list: (): Promise<FolderListResult> => ipcRenderer.invoke('folder:list'),
+  create: (name: string, parentId: string | null): Promise<FolderResult> =>
+    ipcRenderer.invoke('folder:create', { name, parentId }),
+  rename: (id: string, name: string): Promise<FolderResult> =>
+    ipcRenderer.invoke('folder:rename', { id, name }),
+  move: (id: string, parentId: string | null): Promise<FolderResult> =>
+    ipcRenderer.invoke('folder:move', { id, parentId }),
+  remove: (id: string): Promise<FolderDeleteResult> =>
+    ipcRenderer.invoke('folder:delete', { id }),
+};
+
 const settingsApi = {
   exportSql: (): Promise<DatabaseBackupResult> => ipcRenderer.invoke('settings:exportSql'),
   importSql: (): Promise<DatabaseBackupResult> => ipcRenderer.invoke('settings:importSql'),
+};
+
+const aiApi = {
+  getSettings: (): Promise<AiSettings> => ipcRenderer.invoke('ai:getSettings'),
+  saveApiKey: (key: string): Promise<{ ok: true }> =>
+    ipcRenderer.invoke('ai:saveApiKey', { key }),
+  saveModel: (model: string): Promise<{ ok: true }> =>
+    ipcRenderer.invoke('ai:saveModel', { model }),
+  saveTemperature: (temperature: number): Promise<{ ok: true }> =>
+    ipcRenderer.invoke('ai:saveTemperature', { temperature }),
+  saveReadOnly: (readOnly: boolean): Promise<{ ok: true }> =>
+    ipcRenderer.invoke('ai:saveReadOnly', { readOnly }),
+  listConversations: (): Promise<AiConversationListResult> =>
+    ipcRenderer.invoke('ai:listConversations'),
+  createConversation: (): Promise<AiConversationResult> =>
+    ipcRenderer.invoke('ai:createConversation'),
+  renameConversation: (id: string, title: string): Promise<AiConversationResult> =>
+    ipcRenderer.invoke('ai:renameConversation', { id, title }),
+  deleteConversation: (id: string): Promise<{ ok: true } | { ok: false; error: string }> =>
+    ipcRenderer.invoke('ai:deleteConversation', { id }),
+  listMessages: (conversationId: string): Promise<AiMessageListResult> =>
+    ipcRenderer.invoke('ai:listMessages', { conversationId }),
+  send: (text: string, conversationId: string | null): Promise<AiSendResult> =>
+    ipcRenderer.invoke('ai:send', { text, conversationId }),
+  stop: (): Promise<{ ok: true }> => ipcRenderer.invoke('ai:stop'),
+  resolveApproval: (approved: boolean): Promise<{ ok: true }> =>
+    ipcRenderer.invoke('ai:resolveApproval', { approved }),
+  /** Subscribes to streaming events from the main process. */
+  onEvent: (callback: (event: AiEvent) => void): void => {
+    ipcRenderer.on('ai:event', (_event, payload: AiEvent) => callback(payload));
+  },
 };
 
 const appApi = {
@@ -88,12 +140,16 @@ const appApi = {
 contextBridge.exposeInMainWorld('auth', authApi);
 contextBridge.exposeInMainWorld('links', linksApi);
 contextBridge.exposeInMainWorld('notes', notesApi);
+contextBridge.exposeInMainWorld('folders', foldersApi);
 contextBridge.exposeInMainWorld('settings', settingsApi);
+contextBridge.exposeInMainWorld('ai', aiApi);
 contextBridge.exposeInMainWorld('app', appApi);
 
 export type AuthApi = typeof authApi;
 export type LinksApi = typeof linksApi;
 export type NotesApi = typeof notesApi;
+export type FoldersApi = typeof foldersApi;
 export type SettingsApi = typeof settingsApi;
+export type AiApi = typeof aiApi;
 export type AppApi = typeof appApi;
 

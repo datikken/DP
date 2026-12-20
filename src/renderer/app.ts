@@ -1,12 +1,18 @@
 import type {
+  AiEvent,
+  AiMessage,
+  AiSettings,
+  Conversation,
+  Folder,
   Link,
   LinkCreateInput,
   LinkUpdateInput,
   Note,
   NoteCreateInput,
   NoteUpdateInput,
+  ToolCall,
 } from '../types';
-import { NOTE_CONTENT_MAX } from '../types';
+import { AI_MODEL_DEFAULT, NOTE_CONTENT_MAX } from '../types';
 import { validateUrl } from '../validation';
 
 /**
@@ -21,13 +27,14 @@ import { validateUrl } from '../validation';
 // State
 // ---------------------------------------------------------------------------
 
-type Mode = 'links' | 'notes';
+type Mode = 'links' | 'notes' | 'ai';
 
 const MODE_KEY = 'dailyplanner.mode';
 
 function restoreMode(): Mode {
   try {
-    return localStorage.getItem(MODE_KEY) === 'notes' ? 'notes' : 'links';
+    const stored = localStorage.getItem(MODE_KEY);
+    return stored === 'notes' ? 'notes' : stored === 'ai' ? 'ai' : 'links';
   } catch {
     return 'links';
   }
@@ -62,6 +69,33 @@ let selectedNoteId: string | null = null;
 let noteSearch = '';
 /** Whether the note detail shows the rendered Markdown preview. */
 let notePreviewMode = false;
+
+// Folders state
+let folders: Folder[] = [];
+/** Folder ids whose children are collapsed in the sidebar tree. */
+const collapsedFolders = new Set<string>();
+
+// AI state
+let aiSettings: AiSettings = {
+  apiKey: '',
+  model: AI_MODEL_DEFAULT,
+  temperature: 0.7,
+  readOnly: false,
+};
+let conversations: Conversation[] = [];
+let activeConversationId: string | null = null;
+let aiMessages: AiMessage[] = [];
+let aiSearch = '';
+let aiStreaming = false;
+/** Accumulated assistant text while a turn streams. */
+let aiStreamingText = '';
+/** The tool call currently executing, shown as a spinner chip. */
+let aiActiveToolCall: ToolCall | null = null;
+/** Text files queued on the composer, pending send. */
+let aiAttachments: Array<{ name: string; content: string }> = [];
+let aiError: string | null = null;
+/** Set once conversations/settings have been loaded for this session. */
+let aiLoaded = false;
 
 // ---------------------------------------------------------------------------
 // Element refs
@@ -138,6 +172,23 @@ const noteIdInput = $<HTMLInputElement>('note-id');
 const noteNameInput = $<HTMLInputElement>('note-name');
 const noteContentInput = $<HTMLTextAreaElement>('note-content-input');
 const noteContentCount = $<HTMLSpanElement>('note-content-count');
+const noteFolderSelect = $<HTMLSelectElement>('note-folder');
+const noteDetailFolder = $<HTMLSelectElement>('note-detail-folder');
+
+// Folder controls + modal
+const folderNewBtn = $<HTMLButtonElement>('folder-new-btn');
+const folderModal = $<HTMLDivElement>('folder-modal');
+const folderModalTitle = $<HTMLHeadingElement>('folder-modal-title');
+const folderForm = $<HTMLFormElement>('folder-form');
+const folderIdInput = $<HTMLInputElement>('folder-id');
+const folderActionInput = $<HTMLInputElement>('folder-action');
+const folderNameField = $<HTMLDivElement>('folder-name-field');
+const folderParentField = $<HTMLDivElement>('folder-parent-field');
+const folderNameInput = $<HTMLInputElement>('folder-name');
+const folderParentSelect = $<HTMLSelectElement>('folder-parent');
+const folderFormError = $<HTMLParagraphElement>('folder-form-error');
+const folderCancelBtn = $<HTMLButtonElement>('folder-cancel-btn');
+const folderSaveBtn = $<HTMLButtonElement>('folder-save-btn');
 
 // Markdown note editor
 const noteModeLabel = $<HTMLSpanElement>('note-mode-label');
@@ -145,6 +196,35 @@ const noteModeEdit = $<HTMLButtonElement>('note-mode-edit');
 const noteModePreview = $<HTMLButtonElement>('note-mode-preview');
 const noteFormatBar = $<HTMLElement>('note-format-bar');
 const notePreviewEl = $<HTMLDivElement>('note-preview');
+
+// AI view
+const aiView = $<HTMLElement>('ai-view');
+const aiConversationTitle = $<HTMLElement>('ai-conversation-title');
+const aiConversationActions = $<HTMLElement>('ai-conversation-actions');
+const aiRenameBtn = $<HTMLButtonElement>('ai-rename-btn');
+const aiDeleteBtn = $<HTMLButtonElement>('ai-delete-btn');
+const aiMessagesEl = $<HTMLElement>('ai-messages');
+const aiMissingKey = $<HTMLElement>('ai-missing-key');
+const aiEmpty = $<HTMLElement>('ai-empty');
+const aiErrorEl = $<HTMLElement>('ai-error');
+const aiComposer = $<HTMLTextAreaElement>('ai-composer');
+const aiSendBtn = $<HTMLButtonElement>('ai-send-btn');
+const aiSendIcon = $<HTMLElement>('ai-send-icon');
+const aiStopIcon = $<HTMLElement>('ai-stop-icon');
+const aiAttachBtn = $<HTMLButtonElement>('ai-attach-btn');
+const aiAttachInput = $<HTMLInputElement>('ai-attach-input');
+const aiAttachmentsEl = $<HTMLElement>('ai-attachments');
+const aiOpenSettingsBtn = $<HTMLButtonElement>('ai-open-settings-btn');
+
+// AI settings (inside the settings view)
+const aiApiKeyInput = $<HTMLInputElement>('ai-api-key');
+const aiSaveKeyBtn = $<HTMLButtonElement>('ai-save-key-btn');
+const aiModelChips = Array.from(
+  document.querySelectorAll<HTMLButtonElement>('.ai-model-chip')
+);
+const aiReadonly = $<HTMLInputElement>('ai-readonly');
+const aiTemperature = $<HTMLInputElement>('ai-temperature');
+const aiTemperatureValue = $<HTMLSpanElement>('ai-temperature-value');
 
 // ---------------------------------------------------------------------------
 // Formatting helpers
@@ -272,23 +352,30 @@ function renderModeChrome(): void {
   }
 
   const isLinks = mode === 'links';
+  const isNotes = mode === 'notes';
+  const isAi = mode === 'ai';
   appSidebar.classList.toggle('hidden', settingsOpen);
   setShown(linksView, !settingsOpen && isLinks, 'flex');
-  setShown(notesView, !settingsOpen && !isLinks, 'flex');
+  setShown(notesView, !settingsOpen && isNotes, 'flex');
+  setShown(aiView, !settingsOpen && isAi, 'flex');
   setShown(settingsView, settingsOpen, 'flex');
   settingsBtn.setAttribute('aria-pressed', String(settingsOpen));
   settingsBtn.title = settingsOpen ? 'Back to workspace' : 'Settings';
   settingsBtn.setAttribute('aria-label', settingsOpen ? 'Back to workspace' : 'Settings');
 
-  listTitle.textContent = isLinks ? 'Links' : 'Notes';
-  newBtn.textContent = isLinks ? '+ New link' : '+ New note';
-  newBtn.title = isLinks ? 'New link' : 'New note';
+  listTitle.textContent = isAi ? 'Chats' : isLinks ? 'Links' : 'Notes';
+  newBtn.textContent = isAi ? '+ New chat' : isLinks ? '+ New link' : '+ New note';
+  newBtn.title = isAi ? 'New chat' : isLinks ? 'New link' : 'New note';
   refreshAllBtn.classList.toggle('hidden', !isLinks);
-  itemCountLabel.textContent = isLinks ? 'link(s)' : 'note(s)';
+  folderNewBtn.classList.toggle('hidden', !isNotes);
+  itemCountLabel.textContent = isAi ? 'chat(s)' : isLinks ? 'link(s)' : 'note(s)';
 
-  searchInput.value = isLinks ? linkSearch : noteSearch;
-  searchInput.placeholder = isLinks ? 'Search links…' : 'Search notes…';
-  searchInput.setAttribute('aria-label', isLinks ? 'Search links' : 'Search notes');
+  searchInput.value = isAi ? aiSearch : isLinks ? linkSearch : noteSearch;
+  searchInput.placeholder = isAi ? 'Search chats…' : isLinks ? 'Search links…' : 'Search notes…';
+  searchInput.setAttribute(
+    'aria-label',
+    isAi ? 'Search chats' : isLinks ? 'Search links' : 'Search notes'
+  );
   syncSearchClear();
 }
 
@@ -297,6 +384,7 @@ function setMode(next: Mode): void {
   mode = next;
   clearMessage();
   persistMode(mode);
+  if (next === 'ai') void ensureAiLoaded();
   renderModeChrome();
   render();
 }
@@ -313,8 +401,10 @@ function setSettingsOpen(open: boolean): void {
 function render(): void {
   if (mode === 'links') {
     renderLinks();
-  } else {
+  } else if (mode === 'notes') {
     renderNotes();
+  } else {
+    renderAi();
   }
 }
 
@@ -714,24 +804,37 @@ function renderNotesSidebar(): void {
   sidebarList.innerHTML = '';
   itemCount.textContent = String(notes.length);
 
-  if (notes.length === 0) {
-    sidebarEmpty.textContent = 'No notes yet.';
+  if (notes.length === 0 && folders.length === 0) {
+    sidebarEmpty.textContent = 'No notes or folders yet.';
     sidebarEmpty.classList.remove('hidden');
     sidebarNoMatch.classList.add('hidden');
     return;
   }
   sidebarEmpty.classList.add('hidden');
 
-  const matches = visibleNotes();
-  if (matches.length === 0) {
-    sidebarNoMatch.textContent = 'No notes match your search.';
-    sidebarNoMatch.classList.remove('hidden');
+  if (noteSearch.trim() !== '') {
+    const matches = visibleNotes();
+    if (matches.length === 0) {
+      sidebarNoMatch.textContent = 'No notes match your search.';
+      sidebarNoMatch.classList.remove('hidden');
+      return;
+    }
+    sidebarNoMatch.classList.add('hidden');
+    for (const note of matches) {
+      sidebarList.appendChild(makeNoteItem(note, 0, true));
+    }
     return;
   }
   sidebarNoMatch.classList.add('hidden');
 
-  for (const note of matches) {
-    sidebarList.appendChild(makeNoteItem(note));
+  const unfiled = notes.filter((n) => n.folder_id === null);
+  if (unfiled.length > 0) {
+    sidebarList.appendChild(makeGroupHeader('Unfiled', unfiled.length));
+    for (const note of unfiled) sidebarList.appendChild(makeNoteItem(note, 0, false));
+  }
+
+  for (const node of buildFolderTree()) {
+    renderFolderNode(node, 0);
   }
 }
 
@@ -742,12 +845,220 @@ const NOTE_ICON_SVG =
   '<path d="M14 2v6h6"></path><path d="M16 13H8"></path><path d="M16 17H8"></path>' +
   '<path d="M10 9H8"></path></svg>';
 
-function makeNoteItem(note: Note): HTMLLIElement {
+const FOLDER_ICON_SVG =
+  '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" ' +
+  'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>';
+
+const CHEVRON_DOWN_SVG =
+  '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" ' +
+  'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<path d="M6 9l6 6 6-6"></path></svg>';
+
+const CHEVRON_RIGHT_SVG =
+  '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" ' +
+  'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<path d="M9 18l6-6-6-6"></path></svg>';
+
+interface FolderNode {
+  folder: Folder;
+  children: FolderNode[];
+}
+
+/** Builds the folder tree from the flat list (roots = parent_id null). */
+function buildFolderTree(): FolderNode[] {
+  const byId = new Map<string, FolderNode>();
+  for (const folder of folders) byId.set(folder.id, { folder, children: [] });
+
+  const roots: FolderNode[] = [];
+  for (const node of byId.values()) {
+    const parentId = node.folder.parent_id;
+    if (parentId && byId.has(parentId)) byId.get(parentId)!.children.push(node);
+    else roots.push(node);
+  }
+
+  const sort = (nodes: FolderNode[]): void => {
+    nodes.sort((a, b) =>
+      a.folder.name.localeCompare(b.folder.name, undefined, { sensitivity: 'base' })
+    );
+    nodes.forEach((node) => sort(node.children));
+  };
+  sort(roots);
+  return roots;
+}
+
+/** A pre-order flat list with each folder's depth, for `<select>` options. */
+function flattenFolders(): Array<{ folder: Folder; depth: number }> {
+  const out: Array<{ folder: Folder; depth: number }> = [];
+  const walk = (nodes: FolderNode[], depth: number): void => {
+    for (const node of nodes) {
+      out.push({ folder: node.folder, depth });
+      walk(node.children, depth + 1);
+    }
+  };
+  walk(buildFolderTree(), 0);
+  return out;
+}
+
+/** The slash-joined ancestor path for a note's folder ('' when unfiled). */
+function folderPath(folderId: string | null): string {
+  if (folderId === null) return '';
+  const parts: string[] = [];
+  let id: string | null = folderId;
+  let depth = 0;
+  while (id !== null && depth < 50) {
+    const folder = folders.find((f) => f.id === id);
+    if (!folder) break;
+    parts.unshift(folder.name);
+    id = folder.parent_id;
+    depth += 1;
+  }
+  return parts.join(' / ');
+}
+
+/** True when `folderId` is `ancestorId` itself or one of its descendants. */
+function isSameOrDescendant(folderId: string, ancestorId: string): boolean {
+  let id: string | null = folderId;
+  let depth = 0;
+  while (id !== null && depth < 50) {
+    if (id === ancestorId) return true;
+    const folder = folders.find((f) => f.id === id);
+    id = folder ? folder.parent_id : null;
+    depth += 1;
+  }
+  return false;
+}
+
+/** Populates a `<select>` with the folder tree (indented by depth). */
+function populateFolderSelect(
+  select: HTMLSelectElement,
+  selectedId: string | null,
+  opts: { includeNone?: boolean; excludeDescendantsOf?: string | null } = {}
+): void {
+  select.innerHTML = '';
+  if (opts.includeNone !== false) {
+    const none = document.createElement('option');
+    none.value = '';
+    none.textContent = '(None)';
+    select.appendChild(none);
+  }
+  for (const { folder, depth } of flattenFolders()) {
+    if (
+      opts.excludeDescendantsOf &&
+      isSameOrDescendant(folder.id, opts.excludeDescendantsOf)
+    ) {
+      continue;
+    }
+    const option = document.createElement('option');
+    option.value = folder.id;
+    option.textContent = '— '.repeat(depth) + folder.name;
+    select.appendChild(option);
+  }
+  select.value = selectedId ?? '';
+}
+
+function renderFolderNode(node: FolderNode, depth: number): void {
+  const directNotes = notes.filter((n) => n.folder_id === node.folder.id);
+  const hasChildren = node.children.length > 0 || directNotes.length > 0;
+  const collapsed = collapsedFolders.has(node.folder.id);
+
+  sidebarList.appendChild(
+    makeFolderHeader(node.folder, depth, hasChildren, collapsed, directNotes.length)
+  );
+  if (collapsed) return;
+
+  for (const child of node.children) renderFolderNode(child, depth + 1);
+  for (const note of directNotes) sidebarList.appendChild(makeNoteItem(note, depth + 1, false));
+}
+
+function makeFolderHeader(
+  folder: Folder,
+  depth: number,
+  hasChildren: boolean,
+  collapsed: boolean,
+  noteCount: number
+): HTMLElement {
+  const row = document.createElement('div');
+  row.className =
+    'group mt-0.5 flex cursor-pointer select-none items-center gap-1 rounded-lg px-2 py-1.5 text-left transition hover:bg-base-700';
+  row.style.paddingLeft = `${8 + depth * 12}px`;
+  row.title = folder.name;
+
+  const chevron = document.createElement('span');
+  chevron.className = 'flex h-5 w-5 shrink-0 items-center justify-center text-slate-500';
+  chevron.innerHTML = hasChildren ? (collapsed ? CHEVRON_RIGHT_SVG : CHEVRON_DOWN_SVG) : '';
+  if (!hasChildren) chevron.classList.add('invisible');
+  row.appendChild(chevron);
+
+  const icon = document.createElement('span');
+  icon.className = 'flex h-6 w-6 shrink-0 items-center justify-center text-brand-light';
+  icon.innerHTML = FOLDER_ICON_SVG;
+  row.appendChild(icon);
+
+  const name = document.createElement('span');
+  name.className = 'min-w-0 flex-1 truncate text-sm font-semibold text-slate-200';
+  name.textContent = folder.name;
+  row.appendChild(name);
+
+  if (noteCount > 0) {
+    const badge = document.createElement('span');
+    badge.className = 'rounded bg-base-700 px-1.5 py-0.5 text-[10px] text-slate-400';
+    badge.textContent = String(noteCount);
+    row.appendChild(badge);
+  }
+
+  const actions = document.createElement('span');
+  actions.className = 'hidden shrink-0 items-center gap-0.5 group-hover:flex';
+  actions.appendChild(
+    makeFolderActionButton('+', 'New subfolder', () => openFolderModal('create', null, folder.id))
+  );
+  actions.appendChild(
+    makeFolderActionButton('✎', 'Rename', () => openFolderModal('rename', folder.id, null))
+  );
+  actions.appendChild(
+    makeFolderActionButton('↕', 'Move to…', () => openFolderModal('move', folder.id, null))
+  );
+  actions.appendChild(
+    makeFolderActionButton('✕', 'Delete', () => void deleteFolderById(folder.id))
+  );
+  row.appendChild(actions);
+
+  row.addEventListener('click', () => {
+    if (!hasChildren) return;
+    if (collapsedFolders.has(folder.id)) collapsedFolders.delete(folder.id);
+    else collapsedFolders.add(folder.id);
+    renderNotesSidebar();
+  });
+
+  return row;
+}
+
+function makeFolderActionButton(
+  label: string,
+  title: string,
+  onClick: () => void
+): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.title = title;
+  btn.setAttribute('aria-label', title);
+  btn.textContent = label;
+  btn.className =
+    'rounded p-0.5 text-xs leading-none text-slate-500 transition hover:bg-base-600 hover:text-slate-100';
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    onClick();
+  });
+  return btn;
+}
+
+function makeNoteItem(note: Note, depth = 0, showPath = false): HTMLLIElement {
   const item = document.createElement('li');
   item.dataset.id = String(note.id);
   item.className =
     'mb-1 flex cursor-pointer select-none items-center gap-3 rounded-lg px-3 py-2 text-left transition ' +
     (note.id === selectedNoteId ? 'bg-brand/20 ring-1 ring-brand' : 'hover:bg-base-700');
+  item.style.paddingLeft = `${12 + depth * 12}px`;
 
   const icon = document.createElement('span');
   icon.className =
@@ -765,7 +1076,11 @@ function makeNoteItem(note: Note): HTMLLIElement {
 
   const sub = document.createElement('div');
   sub.className = 'truncate text-xs text-slate-500';
-  sub.textContent = `${shortTimestamp(note.updated_at)} · ${notePreview(note.content)}`;
+  if (showPath) {
+    sub.textContent = folderPath(note.folder_id) || 'Unfiled';
+  } else {
+    sub.textContent = `${shortTimestamp(note.updated_at)} · ${notePreview(note.content)}`;
+  }
 
   textWrap.append(title, sub);
   item.append(icon, textWrap);
@@ -782,6 +1097,7 @@ function renderNoteDetail(): void {
   noteTitle.value = note.name || 'Untitled';
   noteTitle.readOnly = true;
   noteMeta.textContent = `Created ${fmt(note.created_at)} · Updated ${fmt(note.updated_at)}`;
+  populateFolderSelect(noteDetailFolder, note.folder_id, { includeNone: true });
   noteContent.value = note.content;
   noteContent.readOnly = true;
   noteContent.classList.toggle('italic', note.content.trim() === '');
@@ -1295,9 +1611,12 @@ function applySearch(): void {
   if (mode === 'links') {
     linkSearch = searchInput.value;
     renderLinks();
-  } else {
+  } else if (mode === 'notes') {
     noteSearch = searchInput.value;
     renderNotes();
+  } else {
+    aiSearch = searchInput.value;
+    renderAiSidebar();
   }
   syncSearchClear();
 }
@@ -1558,6 +1877,136 @@ async function loadNotes(): Promise<void> {
   else itemCount.textContent = String(notes.length);
 }
 
+async function loadFolders(): Promise<void> {
+  try {
+    const res = await window.folders.list();
+    if (res.ok) {
+      folders = res.folders;
+      if (mode === 'notes') renderNotes();
+    } else {
+      setMessage(res.error || 'Failed to load folders.', 'error');
+    }
+  } catch (err) {
+    console.error('Failed to load folders:', err);
+  }
+}
+
+// ---- Folder CRUD (modal-driven) ----
+
+type FolderModalAction = 'create' | 'rename' | 'move';
+
+function openFolderModal(
+  action: FolderModalAction,
+  folderId: string | null,
+  parentId: string | null
+): void {
+  folderIdInput.value = folderId ?? '';
+  folderActionInput.value = action;
+  folderFormError.textContent = '';
+
+  if (action === 'rename') {
+    folderModalTitle.textContent = 'Rename Folder';
+    folderNameField.classList.remove('hidden');
+    folderParentField.classList.add('hidden');
+    const folder = folders.find((f) => f.id === folderId);
+    folderNameInput.value = folder ? folder.name : '';
+  } else if (action === 'move') {
+    folderModalTitle.textContent = 'Move Folder';
+    folderNameField.classList.add('hidden');
+    folderParentField.classList.remove('hidden');
+    const current = folders.find((f) => f.id === folderId);
+    populateFolderSelect(folderParentSelect, current?.parent_id ?? null, {
+      includeNone: true,
+      excludeDescendantsOf: folderId,
+    });
+  } else {
+    folderModalTitle.textContent = 'New Folder';
+    folderNameField.classList.remove('hidden');
+    folderParentField.classList.remove('hidden');
+    folderNameInput.value = '';
+    populateFolderSelect(folderParentSelect, parentId, { includeNone: true });
+  }
+
+  folderModal.classList.remove('hidden');
+  folderModal.classList.add('flex');
+  if (action === 'move') folderParentSelect.focus();
+  else folderNameInput.focus();
+}
+
+function closeFolderModal(): void {
+  folderModal.classList.add('hidden');
+  folderModal.classList.remove('flex');
+}
+
+async function handleFolderSubmit(e: Event): Promise<void> {
+  e.preventDefault();
+  folderFormError.textContent = '';
+  const action = folderActionInput.value as FolderModalAction;
+  const id = folderIdInput.value;
+  const parentId = folderParentSelect.value || null;
+
+  folderSaveBtn.disabled = true;
+  try {
+    let res;
+    if (action === 'rename') {
+      const name = folderNameInput.value.trim();
+      if (!name) {
+        folderFormError.textContent = 'Folder name is required.';
+        return;
+      }
+      res = await window.folders.rename(id, name);
+    } else if (action === 'move') {
+      res = await window.folders.move(id, parentId);
+    } else {
+      const name = folderNameInput.value.trim();
+      if (!name) {
+        folderFormError.textContent = 'Folder name is required.';
+        return;
+      }
+      res = await window.folders.create(name, parentId);
+    }
+
+    if (res.ok) {
+      closeFolderModal();
+      setMessage(
+        action === 'create' ? 'Folder created.' : action === 'rename' ? 'Folder renamed.' : 'Folder moved.',
+        'success'
+      );
+      await loadFolders();
+    } else {
+      folderFormError.textContent = res.error || 'Something went wrong.';
+    }
+  } catch (err) {
+    folderFormError.textContent = 'Something went wrong.';
+    console.error(err);
+  } finally {
+    folderSaveBtn.disabled = false;
+  }
+}
+
+async function deleteFolderById(id: string): Promise<void> {
+  const folder = folders.find((f) => f.id === id);
+  if (!folder) return;
+  const hasSubfolders = folders.some((f) => f.parent_id === id);
+  const message = hasSubfolders
+    ? `Delete folder "${folder.name}" and all its subfolders? Notes inside will be moved to Unfiled (not deleted).`
+    : `Delete folder "${folder.name}"? Notes inside will be moved to Unfiled (not deleted).`;
+  if (!window.confirm(message)) return;
+
+  try {
+    const res = await window.folders.remove(id);
+    if (res.ok) {
+      await Promise.all([loadFolders(), loadNotes()]);
+      setMessage('Folder deleted.', 'success');
+    } else {
+      setMessage(res.error || 'Could not delete the folder.', 'error');
+    }
+  } catch (err) {
+    setMessage('Could not delete the folder.', 'error');
+    console.error(err);
+  }
+}
+
 function selectNote(id: string): void {
   selectedNoteId = id;
   renderNotesSidebar();
@@ -1577,6 +2026,7 @@ function openNoteModal(note: Note | null): void {
   noteIdInput.value = note ? String(note.id) : '';
   noteNameInput.value = note ? note.name : '';
   noteContentInput.value = note ? note.content : '';
+  populateFolderSelect(noteFolderSelect, note ? note.folder_id : null, { includeNone: true });
   noteFormError.textContent = '';
   updateNoteCharCount();
   noteModal.classList.remove('hidden');
@@ -1608,12 +2058,13 @@ async function handleNoteSubmit(e: Event): Promise<void> {
   noteSaveBtn.disabled = true;
   try {
     const editingId = noteIdInput.value ? noteIdInput.value : null;
+    const folderId = noteFolderSelect.value || null;
     let res;
     if (editingId !== null) {
-      const input: NoteUpdateInput = { name, content };
+      const input: NoteUpdateInput = { name, content, folder_id: folderId };
       res = await window.notes.update(editingId, input);
     } else {
-      const input: NoteCreateInput = { name, content };
+      const input: NoteCreateInput = { name, content, folder_id: folderId };
       res = await window.notes.create(input);
     }
 
@@ -1688,18 +2139,772 @@ async function importSqlBackup(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// AI: chat workspace
+// ---------------------------------------------------------------------------
+
+const MAX_ATTACHMENT_BYTES = 128 * 1024;
+
+const SPARKLE_SVG =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">' +
+  '<path d="M12 2l2.4 6.3L21 9.4l-5.4 4.2 1.8 7L12 16.7l-5.4 3.9 1.8-7L3 9.4l6.6-1.1z"></path></svg>';
+
+const FILE_SVG =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" ' +
+  'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>' +
+  '<path d="M14 2v6h6"></path></svg>';
+
+// ---- Attachments (text files inlined into the message) ----
+
+function aiCombine(text: string, attachments: Array<{ name: string; content: string }>): string {
+  if (attachments.length === 0) return text;
+  let out = '';
+  for (const a of attachments) {
+    const name = a.name.replace(/\n/g, ' ');
+    out += `[Attached file: ${name}]\n`;
+    out += a.content.replace(/\n+$/, '') + '\n';
+    out += `[End of attached file: ${name}]\n\n`;
+  }
+  return out + text;
+}
+
+function aiParse(content: string): { names: string[]; text: string } {
+  const names: string[] = [];
+  const text: string[] = [];
+  const lines = content.split('\n');
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.startsWith('[Attached file: ') && line.endsWith(']')) {
+      const name = line.slice('[Attached file: '.length, -1);
+      let j = i + 1;
+      let closed = false;
+      while (j < lines.length) {
+        if (lines[j].startsWith('[End of attached file: ')) {
+          closed = true;
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      if (closed) {
+        names.push(name);
+        i = j;
+        continue;
+      }
+    }
+    text.push(line);
+    i += 1;
+  }
+  return { names, text: text.join('\n').trim() };
+}
+
+// ---- Data loading ----
+
+async function ensureAiLoaded(): Promise<void> {
+  if (aiLoaded) return;
+  aiLoaded = true;
+  await Promise.all([loadAiSettings(), loadConversations()]);
+}
+
+async function loadAiSettings(): Promise<void> {
+  try {
+    aiSettings = await window.ai.getSettings();
+    renderAiSettings();
+  } catch (err) {
+    console.error('Failed to load AI settings:', err);
+  }
+}
+
+async function loadConversations(): Promise<void> {
+  try {
+    const res = await window.ai.listConversations();
+    if (!res.ok) {
+      showAiError(res.error);
+      return;
+    }
+    conversations = res.conversations;
+    if (
+      activeConversationId &&
+      !conversations.some((c) => c.id === activeConversationId)
+    ) {
+      activeConversationId = null;
+      aiMessages = [];
+    }
+    if (mode === 'ai') renderAi();
+  } catch (err) {
+    console.error('Failed to load conversations:', err);
+  }
+}
+
+// ---- Settings view rendering ----
+
+function renderAiSettings(): void {
+  aiApiKeyInput.value = aiSettings.apiKey;
+  aiSaveKeyBtn.disabled = aiSettings.apiKey.trim() === '';
+  for (const chip of aiModelChips) {
+    const active = chip.dataset.model === aiSettings.model;
+    chip.className =
+      'ai-model-chip rounded-lg px-3 py-1.5 text-sm font-semibold transition ' +
+      (active ? 'bg-brand text-white' : 'text-slate-400 hover:text-slate-200');
+  }
+  aiReadonly.checked = aiSettings.readOnly;
+  aiTemperature.value = String(aiSettings.temperature);
+  aiTemperatureValue.textContent = aiSettings.temperature.toFixed(1);
+}
+
+// ---- Chat rendering ----
+
+function renderAi(): void {
+  renderAiSidebar();
+  renderAiChat();
+}
+
+function visibleConversations(): Conversation[] {
+  const q = aiSearch.trim().toLowerCase();
+  if (q === '') return conversations;
+  return conversations.filter((c) => (c.title ?? '').toLowerCase().includes(q));
+}
+
+function renderAiSidebar(): void {
+  sidebarList.innerHTML = '';
+  itemCount.textContent = String(conversations.length);
+
+  if (conversations.length === 0) {
+    sidebarEmpty.textContent = 'No chats yet.';
+    sidebarEmpty.classList.remove('hidden');
+    sidebarNoMatch.classList.add('hidden');
+    return;
+  }
+  sidebarEmpty.classList.add('hidden');
+
+  const matches = visibleConversations();
+  if (matches.length === 0) {
+    sidebarNoMatch.textContent = 'No chats match your search.';
+    sidebarNoMatch.classList.remove('hidden');
+    return;
+  }
+  sidebarNoMatch.classList.add('hidden');
+
+  for (const conversation of matches) {
+    sidebarList.appendChild(makeConversationItem(conversation));
+  }
+}
+
+function makeConversationItem(conversation: Conversation): HTMLLIElement {
+  const item = document.createElement('li');
+  item.dataset.id = String(conversation.id);
+  item.className =
+    'mb-1 flex cursor-pointer select-none items-center gap-3 rounded-lg px-3 py-2 text-left transition ' +
+    (conversation.id === activeConversationId
+      ? 'bg-brand/20 ring-1 ring-brand'
+      : 'hover:bg-base-700');
+
+  const icon = document.createElement('span');
+  icon.className =
+    'pointer-events-none flex h-6 w-6 shrink-0 items-center justify-center text-brand-light';
+  icon.innerHTML = SPARKLE_SVG;
+
+  const textWrap = document.createElement('div');
+  textWrap.className = 'pointer-events-none min-w-0 flex-1';
+
+  const title = document.createElement('div');
+  title.className =
+    'truncate text-sm font-semibold ' +
+    (conversation.id === activeConversationId ? 'text-white' : 'text-slate-200');
+  title.textContent = conversation.title ?? 'New chat';
+
+  const sub = document.createElement('div');
+  sub.className = 'truncate text-xs text-slate-500';
+  sub.textContent = shortTimestamp(conversation.updatedAt);
+
+  textWrap.append(title, sub);
+  item.append(icon, textWrap);
+  item.addEventListener('click', () => void selectConversation(conversation.id));
+  return item;
+}
+
+function renderAiChat(): void {
+  const active = conversations.find((c) => c.id === activeConversationId);
+  aiConversationTitle.textContent = active?.title ?? 'DailyPlanner AI';
+  aiConversationActions.classList.toggle('hidden', active === undefined);
+
+  const hasKey = aiSettings.apiKey.trim() !== '';
+  const showMessages = hasKey && (aiMessages.length > 0 || aiStreaming || aiStreamingText !== '');
+  aiMessagesEl.classList.toggle('hidden', !showMessages);
+  aiMissingKey.classList.toggle('hidden', hasKey);
+  aiEmpty.classList.toggle('hidden', !hasKey || showMessages);
+
+  renderAiError();
+  renderAiMessages();
+  renderAiComposer();
+}
+
+function renderAiError(): void {
+  if (aiError) {
+    aiErrorEl.textContent = aiError;
+    aiErrorEl.classList.remove('hidden');
+  } else {
+    aiErrorEl.classList.add('hidden');
+  }
+}
+
+function showAiError(message: string): void {
+  aiError = message;
+  if (mode === 'ai') renderAiError();
+}
+
+function clearAiError(): void {
+  aiError = null;
+  if (mode === 'ai') renderAiError();
+}
+
+function renderAiMessages(): void {
+  aiMessagesEl.innerHTML = '';
+  for (const message of aiMessages) {
+    aiMessagesEl.appendChild(renderAiMessage(message));
+  }
+  if (aiStreaming || aiStreamingText !== '') {
+    aiMessagesEl.appendChild(makeStreamingBubble());
+  }
+  aiMessagesEl.scrollTop = aiMessagesEl.scrollHeight;
+}
+
+function renderAiMessage(message: AiMessage): HTMLElement {
+  if (message.role === 'user') return makeUserBubble(message.content);
+  if (message.role === 'tool') return makeToolChip(message.toolName ?? 'tool', false);
+  return makeAssistantBubble(message);
+}
+
+function makeUserBubble(content: string): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'flex flex-col items-end';
+  const parsed = aiParse(content);
+
+  for (const name of parsed.names) {
+    const chip = document.createElement('div');
+    chip.className = 'mb-1 flex items-center gap-2 rounded-lg bg-base-700 px-3 py-1.5';
+    const icon = document.createElement('span');
+    icon.className = 'text-brand-light';
+    icon.innerHTML = FILE_SVG;
+    const label = document.createElement('span');
+    label.className = 'max-w-xs truncate text-xs text-slate-200';
+    label.textContent = name;
+    chip.append(icon, label);
+    wrap.appendChild(chip);
+  }
+
+  if (parsed.text !== '') {
+    const bubble = document.createElement('div');
+    bubble.className =
+      'max-w-[80%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-brand px-4 py-2 text-sm text-white';
+    bubble.textContent = parsed.text;
+    wrap.appendChild(bubble);
+  }
+  return wrap;
+}
+
+function makeAssistantBubble(message: AiMessage): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'flex flex-col items-start';
+
+  const bubble = document.createElement('div');
+  bubble.className =
+    'max-w-[85%] break-words rounded-2xl rounded-tl-sm bg-base-800 px-4 py-2 text-sm text-slate-200';
+  if (message.content.trim() === '') {
+    bubble.className += ' text-slate-500';
+    bubble.textContent = '…';
+  } else {
+    renderAiMarkdown(bubble, message.content);
+  }
+  wrap.appendChild(bubble);
+
+  for (const call of message.toolCalls) {
+    wrap.appendChild(makeToolChip(call.name, false));
+  }
+  if (message.content.trim() !== '') {
+    wrap.appendChild(makeAiMessageActions(message.content));
+  }
+  return wrap;
+}
+
+function makeStreamingBubble(): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'flex flex-col items-start';
+
+  if (aiStreamingText !== '') {
+    const bubble = document.createElement('div');
+    bubble.className =
+      'max-w-[85%] break-words rounded-2xl rounded-tl-sm bg-base-800 px-4 py-2 text-sm text-slate-200';
+    renderAiMarkdown(bubble, aiStreamingText);
+    wrap.appendChild(bubble);
+  }
+
+  if (aiActiveToolCall) {
+    wrap.appendChild(makeToolChip(aiActiveToolCall.name, true));
+  } else if (aiStreamingText === '') {
+    const row = document.createElement('div');
+    row.className = 'flex items-center gap-2 text-sm text-slate-500';
+    const spin = document.createElement('span');
+    spin.className = 'h-3.5 w-3.5 animate-spin rounded-full border-2 border-brand border-t-transparent';
+    const label = document.createElement('span');
+    label.textContent = 'Thinking…';
+    row.append(spin, label);
+    wrap.appendChild(row);
+  }
+  return wrap;
+}
+
+function makeToolChip(name: string, running: boolean): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'mt-1 flex items-center gap-1.5 text-xs text-slate-500';
+  if (running) {
+    const spin = document.createElement('span');
+    spin.className = 'h-3 w-3 animate-spin rounded-full border-2 border-brand border-t-transparent';
+    row.appendChild(spin);
+  } else {
+    const dot = document.createElement('span');
+    dot.className = 'text-brand-light';
+    dot.textContent = '✦';
+    row.appendChild(dot);
+  }
+  const label = document.createElement('span');
+  label.textContent = name;
+  row.appendChild(label);
+  return row;
+}
+
+function makeAiMessageActions(content: string): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'mt-1 flex gap-2';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className =
+    'rounded-md px-2 py-0.5 text-xs text-slate-500 transition hover:bg-base-700 hover:text-slate-200';
+  btn.textContent = 'Save to note';
+  btn.addEventListener('click', () => void saveAiAsNote(content));
+  row.appendChild(btn);
+  return row;
+}
+
+function makeAttachmentChip(
+  attachment: { name: string; content: string },
+  index: number
+): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'flex items-center gap-2 rounded-lg bg-base-700 px-3 py-1.5';
+  const icon = document.createElement('span');
+  icon.className = 'text-brand-light';
+  icon.innerHTML = FILE_SVG;
+  const label = document.createElement('span');
+  label.className = 'flex-1 truncate text-xs text-slate-200';
+  label.textContent = attachment.name;
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.title = 'Remove';
+  remove.setAttribute('aria-label', 'Remove attachment');
+  remove.className = 'text-slate-500 transition hover:text-slate-200';
+  remove.textContent = '✕';
+  remove.addEventListener('click', () => {
+    aiAttachments.splice(index, 1);
+    renderAiAttachments();
+  });
+  row.append(icon, label, remove);
+  return row;
+}
+
+function renderAiAttachments(): void {
+  aiAttachmentsEl.innerHTML = '';
+  aiAttachments.forEach((attachment, index) => {
+    aiAttachmentsEl.appendChild(makeAttachmentChip(attachment, index));
+  });
+}
+
+function renderAiComposer(): void {
+  aiSendIcon.classList.toggle('hidden', aiStreaming);
+  aiStopIcon.classList.toggle('hidden', !aiStreaming);
+  aiSendBtn.title = aiStreaming ? 'Stop' : 'Send';
+  aiSendBtn.setAttribute('aria-label', aiStreaming ? 'Stop' : 'Send');
+  renderAiAttachments();
+}
+
+// ---- Minimal markdown for assistant bubbles ----
+
+function renderAiMarkdown(parent: HTMLElement, text: string): void {
+  const lines = text.split('\n');
+  let inCode = false;
+  const codeLines: string[] = [];
+
+  const flushCode = () => {
+    if (codeLines.length > 0) {
+      const pre = document.createElement('pre');
+      pre.className = 'my-1 overflow-x-auto rounded-lg border border-base-600 bg-base-900 p-3';
+      const codeEl = document.createElement('code');
+      codeEl.className = 'whitespace-pre-wrap font-mono text-xs text-slate-200';
+      codeEl.textContent = codeLines.join('\n');
+      pre.appendChild(codeEl);
+      parent.appendChild(pre);
+      codeLines.length = 0;
+    }
+  };
+
+  for (const line of lines) {
+    if (line.trimStart().startsWith('```')) {
+      if (inCode) {
+        flushCode();
+        inCode = false;
+      } else {
+        inCode = true;
+      }
+      continue;
+    }
+    if (inCode) {
+      codeLines.push(line);
+      continue;
+    }
+
+    const trimmed = line.trim();
+    if (trimmed === '') {
+      const spacer = document.createElement('div');
+      spacer.className = 'h-2';
+      parent.appendChild(spacer);
+    } else if (trimmed.startsWith('### ')) {
+      const h = document.createElement('div');
+      h.className = 'font-semibold text-slate-100';
+      appendInlineMarkdown(h, trimmed.slice(4));
+      parent.appendChild(h);
+    } else if (trimmed.startsWith('## ')) {
+      const h = document.createElement('div');
+      h.className = 'font-bold text-slate-100';
+      appendInlineMarkdown(h, trimmed.slice(3));
+      parent.appendChild(h);
+    } else if (trimmed.startsWith('# ')) {
+      const h = document.createElement('div');
+      h.className = 'text-base font-bold text-slate-100';
+      appendInlineMarkdown(h, trimmed.slice(2));
+      parent.appendChild(h);
+    } else if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+      const row = document.createElement('div');
+      row.className = 'flex gap-2';
+      const bullet = document.createElement('span');
+      bullet.className = 'font-bold text-brand-light';
+      bullet.textContent = '•';
+      const body = document.createElement('span');
+      appendInlineMarkdown(body, trimmed.slice(2));
+      row.append(bullet, body);
+      parent.appendChild(row);
+    } else if (/^\d+\.\s/.test(trimmed)) {
+      const dot = trimmed.indexOf('. ');
+      const row = document.createElement('div');
+      row.className = 'flex gap-2';
+      const num = document.createElement('span');
+      num.className = 'font-semibold text-brand-light';
+      num.textContent = trimmed.slice(0, dot + 2);
+      const body = document.createElement('span');
+      appendInlineMarkdown(body, trimmed.slice(dot + 2));
+      row.append(num, body);
+      parent.appendChild(row);
+    } else {
+      const p = document.createElement('p');
+      p.className = 'leading-relaxed';
+      appendInlineMarkdown(p, line);
+      parent.appendChild(p);
+    }
+  }
+  if (inCode) flushCode();
+}
+
+// ---- AI actions ----
+
+async function selectConversation(id: string): Promise<void> {
+  if (id === activeConversationId) return;
+  activeConversationId = id;
+  aiMessages = [];
+  aiStreaming = false;
+  aiStreamingText = '';
+  aiActiveToolCall = null;
+  clearAiError();
+  renderAi();
+
+  try {
+    const res = await window.ai.listMessages(id);
+    if (res.ok) {
+      if (activeConversationId === id) {
+        aiMessages = res.messages;
+        renderAi();
+      }
+    } else {
+      showAiError(res.error || 'Failed to load messages.');
+    }
+  } catch (err) {
+    showAiError('Failed to load messages.');
+    console.error(err);
+  }
+}
+
+async function newAiConversation(): Promise<void> {
+  if (aiStreaming) await window.ai.stop();
+  aiStreaming = false;
+  aiStreamingText = '';
+  aiActiveToolCall = null;
+  activeConversationId = null;
+  aiMessages = [];
+  clearAiError();
+  renderAi();
+
+  try {
+    const res = await window.ai.createConversation();
+    if (res.ok) {
+      await loadConversations();
+      activeConversationId = res.conversation.id;
+      aiMessages = [];
+      renderAi();
+    } else {
+      showAiError(res.error || 'Could not create the conversation.');
+    }
+  } catch (err) {
+    showAiError('Could not create the conversation.');
+    console.error(err);
+  }
+}
+
+async function renameAiConversation(): Promise<void> {
+  if (!activeConversationId) return;
+  const current =
+    conversations.find((c) => c.id === activeConversationId)?.title ?? '';
+  const title = window.prompt('Rename conversation:', current);
+  if (title === null) return;
+  const trimmed = title.trim();
+  if (!trimmed) return;
+  try {
+    const res = await window.ai.renameConversation(activeConversationId, trimmed);
+    if (res.ok) {
+      await loadConversations();
+      renderAi();
+    } else {
+      showAiError(res.error || 'Could not rename the conversation.');
+    }
+  } catch (err) {
+    showAiError('Could not rename the conversation.');
+    console.error(err);
+  }
+}
+
+async function deleteAiConversation(): Promise<void> {
+  if (!activeConversationId) return;
+  if (!window.confirm('Delete this conversation? This cannot be undone.')) return;
+  const id = activeConversationId;
+  try {
+    if (aiStreaming) await window.ai.stop();
+    const res = await window.ai.deleteConversation(id);
+    if (!res.ok) {
+      showAiError(res.error || 'Could not delete the conversation.');
+      return;
+    }
+    activeConversationId = null;
+    aiMessages = [];
+    aiStreaming = false;
+    aiStreamingText = '';
+    aiActiveToolCall = null;
+    await loadConversations();
+    renderAi();
+  } catch (err) {
+    showAiError('Could not delete the conversation.');
+    console.error(err);
+  }
+}
+
+async function sendAiMessage(): Promise<void> {
+  if (aiStreaming) return;
+  const text = aiComposer.value.trim();
+  const attachments = aiAttachments;
+  if (!text && attachments.length === 0) return;
+  if (aiSettings.apiKey.trim() === '') {
+    showAiError('Add your DeepSeek API key in Settings first.');
+    return;
+  }
+
+  const combined = aiCombine(text, attachments);
+  aiAttachments = [];
+  aiComposer.value = '';
+  renderAiAttachments();
+  clearAiError();
+  aiStreaming = true;
+  aiStreamingText = '';
+  aiActiveToolCall = null;
+
+  // Show the user message immediately (optimistic) so it always precedes the
+  // assistant stream that follows; it is replaced by the persisted row once
+  // the send round-trip resolves.
+  const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  aiMessages.push({
+    id: localId,
+    conversationId: activeConversationId ?? '',
+    role: 'user',
+    content: combined,
+    toolCalls: [],
+    toolCallId: null,
+    toolName: null,
+    createdAt: '',
+  });
+  renderAiChat();
+
+  try {
+    const res = await window.ai.send(combined, activeConversationId);
+    if (!res.ok) {
+      aiMessages = aiMessages.filter((m) => m.id !== localId);
+      aiStreaming = false;
+      showAiError(res.error || 'Something went wrong.');
+      renderAiChat();
+      return;
+    }
+    if (!activeConversationId) {
+      activeConversationId = res.conversationId;
+      await loadConversations();
+    }
+    const idx = aiMessages.findIndex((m) => m.id === localId);
+    if (idx !== -1) {
+      aiMessages[idx] = res.userMessage;
+    } else if (!aiMessages.some((m) => m.id === res.userMessage.id)) {
+      aiMessages.push(res.userMessage);
+    }
+    renderAiChat();
+  } catch (err) {
+    aiMessages = aiMessages.filter((m) => m.id !== localId);
+    aiStreaming = false;
+    showAiError('Could not send the message.');
+    console.error(err);
+    renderAiChat();
+  }
+}
+
+async function stopAi(): Promise<void> {
+  await window.ai.stop();
+}
+
+async function saveAiAsNote(content: string): Promise<void> {
+  const body = content.trim();
+  if (!body) return;
+  try {
+    const res = await window.notes.create({ name: aiNoteTitle(body), content: body });
+    if (res.ok) {
+      setMessage(`Saved to notes: ${res.note.name}`, 'success');
+    } else {
+      showAiError(res.error || 'Could not save the note.');
+    }
+  } catch (err) {
+    showAiError('Could not save the note.');
+    console.error(err);
+  }
+}
+
+/** Derives a note title from an AI response: first meaningful line. */
+function aiNoteTitle(content: string): string {
+  const first = content
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line !== '' && !line.startsWith('```'))
+    ?.replace(/^[#>*`\-]+\s*/, '')
+    .trim();
+  return first ? first : 'AI note';
+}
+
+async function handleAiFileSelect(): Promise<void> {
+  const files = Array.from(aiAttachInput.files ?? []);
+  aiAttachInput.value = '';
+  for (const file of files) {
+    try {
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        showAiError(`"${file.name}" is too large (limit 128 KB).`);
+        continue;
+      }
+      const content = await file.text();
+      if (content.trim() === '') {
+        showAiError(`"${file.name}" is empty.`);
+        continue;
+      }
+      if (content.includes('\u0000') || looksBinary(content)) {
+        showAiError('Only text files can be attached — DeepSeek is text-only.');
+        continue;
+      }
+      aiAttachments.push({ name: file.name, content });
+    } catch (err) {
+      showAiError(`Could not read "${file.name}".`);
+    }
+  }
+  renderAiAttachments();
+}
+
+function looksBinary(content: string): boolean {
+  const replacement = (content.match(/\uFFFD/g) ?? []).length;
+  return replacement > (content.length * 5) / 100;
+}
+
+// ---- Streaming event handling ----
+
+function handleAiEvent(event: AiEvent): void {
+  if (event.conversationId !== activeConversationId) {
+    if (!activeConversationId) {
+      activeConversationId = event.conversationId;
+    } else {
+      return; // event for another conversation — ignore
+    }
+  }
+
+  switch (event.type) {
+    case 'delta':
+      aiStreamingText += event.text;
+      if (mode === 'ai') renderAiMessages();
+      break;
+    case 'assistant':
+      aiMessages.push(event.message);
+      aiStreamingText = '';
+      aiActiveToolCall = null;
+      if (mode === 'ai') renderAiMessages();
+      break;
+    case 'tool-start':
+      aiActiveToolCall = event.call;
+      if (mode === 'ai') renderAiMessages();
+      break;
+    case 'tool-result':
+      aiMessages.push(event.message);
+      aiActiveToolCall = null;
+      if (mode === 'ai') renderAiMessages();
+      break;
+    case 'approval': {
+      const allowed = window.confirm(
+        `The assistant wants to run "${event.call.name}" on your data. Allow it?`
+      );
+      void window.ai.resolveApproval(allowed);
+      break;
+    }
+    case 'error':
+      showAiError(event.message);
+      break;
+    case 'done':
+      aiStreaming = false;
+      aiStreamingText = '';
+      aiActiveToolCall = null;
+      if (mode === 'ai') renderAiChat();
+      void loadConversations();
+      break;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Wiring
 // ---------------------------------------------------------------------------
 
 for (const tab of Array.from(document.querySelectorAll<HTMLButtonElement>('.mode-tab'))) {
-  tab.addEventListener('click', () => setMode(tab.dataset.mode === 'notes' ? 'notes' : 'links'));
+  tab.addEventListener('click', () => setMode(tab.dataset.mode as Mode));
 }
 
 refreshAllBtn.addEventListener('click', () => void refreshAllLinks());
 
 newBtn.addEventListener('click', () => {
   if (mode === 'links') openLinkModal(null);
-  else openNoteModal(null);
+  else if (mode === 'notes') openNoteModal(null);
+  else void newAiConversation();
 });
 
 openBtn.addEventListener('click', () => void openSelectedLink());
@@ -1740,10 +2945,109 @@ noteModal.addEventListener('click', (e) => {
 });
 noteContentInput.addEventListener('input', updateNoteCharCount);
 
+// ---- Folder wiring ----
+
+folderNewBtn.addEventListener('click', () => openFolderModal('create', null, null));
+folderForm.addEventListener('submit', (e) => void handleFolderSubmit(e));
+folderCancelBtn.addEventListener('click', closeFolderModal);
+folderModal.addEventListener('click', (e) => {
+  if (e.target === folderModal) closeFolderModal();
+});
+
+noteDetailFolder.addEventListener('change', () => {
+  const note = notes.find((n) => n.id === selectedNoteId);
+  if (!note) return;
+  const folderId = noteDetailFolder.value || null;
+  if (folderId === (note.folder_id ?? null)) return;
+  void (async () => {
+    try {
+      const res = await window.notes.update(note.id, {
+        name: note.name,
+        content: note.content,
+        folder_id: folderId,
+      });
+      if (res.ok) {
+        setMessage(folderId ? 'Note moved.' : 'Note moved to Unfiled.', 'success');
+        await loadNotes();
+      } else {
+        setMessage(res.error || 'Could not move the note.', 'error');
+        populateFolderSelect(noteDetailFolder, note.folder_id, { includeNone: true });
+      }
+    } catch (err) {
+      setMessage('Could not move the note.', 'error');
+      console.error(err);
+      populateFolderSelect(noteDetailFolder, note.folder_id, { includeNone: true });
+    }
+  })();
+});
+
 logoutBtn.addEventListener('click', () => void logout());
 settingsBtn.addEventListener('click', () => setSettingsOpen(!settingsOpen));
 exportSqlBtn.addEventListener('click', () => void exportSqlBackup());
 importSqlBtn.addEventListener('click', () => void importSqlBackup());
+
+// ---- AI wiring ----
+
+window.ai.onEvent(handleAiEvent);
+
+aiSendBtn.addEventListener('click', () => {
+  if (aiStreaming) void stopAi();
+  else void sendAiMessage();
+});
+
+aiComposer.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.shiftKey) return;
+  e.preventDefault();
+  if (aiStreaming) void stopAi();
+  else void sendAiMessage();
+});
+
+aiAttachBtn.addEventListener('click', () => aiAttachInput.click());
+aiAttachInput.addEventListener('change', () => void handleAiFileSelect());
+aiOpenSettingsBtn.addEventListener('click', () => setSettingsOpen(true));
+aiRenameBtn.addEventListener('click', () => void renameAiConversation());
+aiDeleteBtn.addEventListener('click', () => void deleteAiConversation());
+
+aiSaveKeyBtn.addEventListener('click', () => {
+  void (async () => {
+    await window.ai.saveApiKey(aiApiKeyInput.value);
+    await loadAiSettings();
+    setMessage('API key saved.', 'success');
+  })();
+});
+aiApiKeyInput.addEventListener('input', () => {
+  aiSaveKeyBtn.disabled = aiApiKeyInput.value.trim() === '';
+});
+
+for (const chip of aiModelChips) {
+  chip.addEventListener('click', () => {
+    const model = chip.dataset.model;
+    if (!model) return;
+    void (async () => {
+      await window.ai.saveModel(model);
+      aiSettings.model = model;
+      renderAiSettings();
+    })();
+  });
+}
+
+aiReadonly.addEventListener('change', () => {
+  void (async () => {
+    await window.ai.saveReadOnly(aiReadonly.checked);
+    aiSettings.readOnly = aiReadonly.checked;
+  })();
+});
+
+aiTemperature.addEventListener('input', () => {
+  aiTemperatureValue.textContent = Number(aiTemperature.value).toFixed(1);
+});
+aiTemperature.addEventListener('change', () => {
+  const temperature = Number(aiTemperature.value);
+  void (async () => {
+    await window.ai.saveTemperature(temperature);
+    aiSettings.temperature = temperature;
+  })();
+});
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
@@ -1751,6 +3055,8 @@ document.addEventListener('keydown', (e) => {
     closeLinkModal();
   } else if (!noteModal.classList.contains('hidden')) {
     closeNoteModal();
+  } else if (!folderModal.classList.contains('hidden')) {
+    closeFolderModal();
   } else if (settingsOpen) {
     setSettingsOpen(false);
   }
@@ -1796,7 +3102,8 @@ async function boot(): Promise<void> {
   greeting.classList.remove('hidden');
   accountName.textContent = session.username;
 
-  await Promise.all([loadLinks(), loadNotes()]);
+  await Promise.all([loadLinks(), loadNotes(), loadFolders()]);
+  void ensureAiLoaded();
   render();
 }
 

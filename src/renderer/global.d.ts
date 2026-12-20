@@ -1,6 +1,15 @@
 import type {
+  AiConversationListResult,
+  AiConversationResult,
+  AiEvent,
+  AiMessageListResult,
+  AiSendResult,
+  AiSettings,
   AuthResult,
   DatabaseBackupResult,
+  FolderDeleteResult,
+  FolderListResult,
+  FolderResult,
   LinkCheckResult,
   LinkCreateInput,
   LinkDeleteResult,
@@ -43,9 +52,32 @@ declare global {
       update: (id: string, input: NoteUpdateInput) => Promise<NoteResult>;
       remove: (id: string) => Promise<NoteDeleteResult>;
     };
+    folders: {
+      list: () => Promise<FolderListResult>;
+      create: (name: string, parentId: string | null) => Promise<FolderResult>;
+      rename: (id: string, name: string) => Promise<FolderResult>;
+      move: (id: string, parentId: string | null) => Promise<FolderResult>;
+      remove: (id: string) => Promise<FolderDeleteResult>;
+    };
     settings: {
       exportSql: () => Promise<DatabaseBackupResult>;
       importSql: () => Promise<DatabaseBackupResult>;
+    };
+    ai: {
+      getSettings: () => Promise<AiSettings>;
+      saveApiKey: (key: string) => Promise<{ ok: true }>;
+      saveModel: (model: string) => Promise<{ ok: true }>;
+      saveTemperature: (temperature: number) => Promise<{ ok: true }>;
+      saveReadOnly: (readOnly: boolean) => Promise<{ ok: true }>;
+      listConversations: () => Promise<AiConversationListResult>;
+      createConversation: () => Promise<AiConversationResult>;
+      renameConversation: (id: string, title: string) => Promise<AiConversationResult>;
+      deleteConversation: (id: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+      listMessages: (conversationId: string) => Promise<AiMessageListResult>;
+      send: (text: string, conversationId: string | null) => Promise<AiSendResult>;
+      stop: () => Promise<{ ok: true }>;
+      resolveApproval: (approved: boolean) => Promise<{ ok: true }>;
+      onEvent: (callback: (event: AiEvent) => void) => void;
     };
     app: {
       onFlushRequest: (callback: () => void) => void;

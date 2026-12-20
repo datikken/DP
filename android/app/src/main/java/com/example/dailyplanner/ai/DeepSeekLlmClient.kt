@@ -107,6 +107,15 @@ class DeepSeekLlmClient(
 
     // ---- SSE parsing ----
 
+    /**
+     * org.json on Android returns the literal string "null" for a JSON null
+     * value (the reference implementation returns the fallback instead).
+     * DeepSeek streams `"content": null` in tool-call and reasoning deltas, so
+     * treat JSON null as "absent" and return an empty string.
+     */
+    private fun JSONObject.optStringOrEmpty(name: String): String =
+        if (isNull(name)) "" else optString(name, "")
+
     private fun parseStream(source: BufferedSource, onTextDelta: (String) -> Unit): ChatResult {
         val content = StringBuilder()
         val toolCalls = linkedMapOf<Int, ToolCallAccumulator>()
@@ -122,7 +131,7 @@ class DeepSeekLlmClient(
             val choice = json.optJSONArray("choices")?.optJSONObject(0) ?: continue
             val delta = choice.optJSONObject("delta") ?: continue
 
-            delta.optString("content").takeIf { it.isNotEmpty() }?.let {
+            delta.optStringOrEmpty("content").takeIf { it.isNotEmpty() }?.let {
                 content.append(it)
                 onTextDelta(it)
             }
@@ -132,10 +141,10 @@ class DeepSeekLlmClient(
                 val chunk = deltaCalls.optJSONObject(i) ?: continue
                 val index = chunk.optInt("index", 0)
                 val acc = toolCalls.getOrPut(index) { ToolCallAccumulator() }
-                chunk.optString("id").takeIf { it.isNotEmpty() }?.let { acc.id = it }
+                chunk.optStringOrEmpty("id").takeIf { it.isNotEmpty() }?.let { acc.id = it }
                 val fn = chunk.optJSONObject("function")
-                fn?.optString("name")?.takeIf { it.isNotEmpty() }?.let { acc.name = it }
-                fn?.optString("arguments")?.let { acc.arguments.append(it) }
+                fn?.optStringOrEmpty("name")?.takeIf { it.isNotEmpty() }?.let { acc.name = it }
+                fn?.optStringOrEmpty("arguments")?.let { acc.arguments.append(it) }
             }
         }
 
@@ -148,7 +157,7 @@ class DeepSeekLlmClient(
 
     private fun parseErrorMessage(body: String, code: Int): String {
         val message = runCatching {
-            JSONObject(body).optJSONObject("error")?.optString("message")
+            JSONObject(body).optJSONObject("error")?.let { it.optStringOrEmpty("message") }
         }.getOrNull().orEmpty()
         return message.ifBlank {
             "Request failed (HTTP $code): ${body.take(300)}"
