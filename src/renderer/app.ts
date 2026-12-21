@@ -2,13 +2,20 @@ import type {
   AiEvent,
   AiMessage,
   AiSettings,
+  Board,
+  BoardCreateInput,
+  BoardUpdateInput,
   Conversation,
   Folder,
+  KanbanColumn,
+  KanbanColumnCreateInput,
+  KanbanColumnUpdateInput,
   Link,
   LinkCreateInput,
   LinkUpdateInput,
   Note,
   NoteCreateInput,
+  NoteStatus,
   NoteUpdateInput,
   ToolCall,
 } from '../types';
@@ -27,14 +34,20 @@ import { validateUrl } from '../validation';
 // State
 // ---------------------------------------------------------------------------
 
-type Mode = 'links' | 'notes' | 'ai';
+type Mode = 'links' | 'notes' | 'ai' | 'kanban';
 
 const MODE_KEY = 'dailyplanner.mode';
 
 function restoreMode(): Mode {
   try {
     const stored = localStorage.getItem(MODE_KEY);
-    return stored === 'notes' ? 'notes' : stored === 'ai' ? 'ai' : 'links';
+    return stored === 'notes'
+      ? 'notes'
+      : stored === 'ai'
+        ? 'ai'
+        : stored === 'kanban'
+          ? 'kanban'
+          : 'links';
   } catch {
     return 'links';
   }
@@ -105,6 +118,23 @@ let aiLoaded = false;
 /** AI message content awaiting a note title before it is saved. */
 let pendingAiNoteContent: string | null = null;
 
+// Kanban state
+let boards: Board[] = [];
+/** Board currently shown in the Board tab. */
+let activeBoardId: string | null = null;
+/** Board being dragged for a reorder. */
+let draggingBoardId: string | null = null;
+let kanbanColumns: KanbanColumn[] = [];
+let kanbanSearch = '';
+/** Column being dragged for a reorder. */
+let draggingColumnId: string | null = null;
+/** Note card being dragged between columns / the Backlog. */
+let draggingCardId: string | null = null;
+/** Column a freshly-created note should land in (set by a column's add button). */
+let noteModalColumnId: string | null = null;
+/** Board a freshly-created note should land on (set when opened from Board tab). */
+let noteModalBoardId: string | null = null;
+
 // ---------------------------------------------------------------------------
 // Element refs
 // ---------------------------------------------------------------------------
@@ -123,7 +153,9 @@ const listTitle = $<HTMLSpanElement>('list-title');
 const newBtn = $<HTMLButtonElement>('new-btn');
 const refreshAllBtn = $<HTMLButtonElement>('refresh-all-btn');
 const refreshAllIcon = $<HTMLElement>('refresh-all-icon');
-const messageEl = $<HTMLParagraphElement>('message');
+const messageEl = $<HTMLDivElement>('message');
+const messageTextEl = $<HTMLSpanElement>('message-text');
+const messageCloseEl = $<HTMLButtonElement>('message-close');
 const greeting = $<HTMLParagraphElement>('greeting');
 const accountName = $<HTMLSpanElement>('account-name');
 const logoutBtn = $<HTMLButtonElement>('logout-btn');
@@ -243,9 +275,43 @@ const aiReadonly = $<HTMLInputElement>('ai-readonly');
 const aiTemperature = $<HTMLInputElement>('ai-temperature');
 const aiTemperatureValue = $<HTMLSpanElement>('ai-temperature-value');
 
+// Kanban view
+const kanbanView = $<HTMLElement>('kanban-view');
+const kanbanBoardBar = $<HTMLElement>('kanban-board-bar');
+const kanbanBoard = $<HTMLElement>('kanban-board');
+
+// Note status controls
+const noteDetailStatus = $<HTMLSelectElement>('note-detail-status');
+const noteDetailStatusDot = $<HTMLElement>('note-detail-status-dot');
+const noteStatusSelect = $<HTMLSelectElement>('note-status');
+
+// Kanban column modal
+const kanbanColumnModal = $<HTMLDivElement>('kanban-column-modal');
+const kanbanColumnModalTitle = $<HTMLHeadingElement>('kanban-column-modal-title');
+const kanbanColumnForm = $<HTMLFormElement>('kanban-column-form');
+const kanbanColumnIdInput = $<HTMLInputElement>('kanban-column-id');
+const kanbanColumnActionInput = $<HTMLInputElement>('kanban-column-action');
+const kanbanColumnNameInput = $<HTMLInputElement>('kanban-column-name');
+const kanbanColumnFormError = $<HTMLParagraphElement>('kanban-column-form-error');
+const kanbanColumnCancelBtn = $<HTMLButtonElement>('kanban-column-cancel-btn');
+const kanbanColumnSaveBtn = $<HTMLButtonElement>('kanban-column-save-btn');
+
+// Board modal
+const boardModal = $<HTMLDivElement>('board-modal');
+const boardModalTitle = $<HTMLHeadingElement>('board-modal-title');
+const boardForm = $<HTMLFormElement>('board-form');
+const boardIdInput = $<HTMLInputElement>('board-id');
+const boardActionInput = $<HTMLInputElement>('board-action');
+const boardNameInput = $<HTMLInputElement>('board-name');
+const boardFormError = $<HTMLParagraphElement>('board-form-error');
+const boardCancelBtn = $<HTMLButtonElement>('board-cancel-btn');
+const boardSaveBtn = $<HTMLButtonElement>('board-save-btn');
+
 // ---------------------------------------------------------------------------
 // Formatting helpers
 // ---------------------------------------------------------------------------
+
+const MESSAGE_BASE_CLASS = 'mb-4 flex min-h-[20px] items-center gap-2 text-sm';
 
 let messageTimer: number | null = null;
 
@@ -254,23 +320,27 @@ function clearMessage(): void {
     window.clearTimeout(messageTimer);
     messageTimer = null;
   }
-  messageEl.textContent = '';
-  messageEl.className = 'mb-4 min-h-[20px] text-sm text-slate-400';
+  messageTextEl.textContent = '';
+  messageCloseEl.classList.add('hidden');
+  messageEl.className = `${MESSAGE_BASE_CLASS} text-slate-400`;
 }
 
 function setMessage(text: string, type: 'error' | 'success' | '' = ''): void {
-  messageEl.textContent = text;
+  messageTextEl.textContent = text;
   messageEl.className =
-    'mb-4 min-h-[20px] text-sm ' +
+    MESSAGE_BASE_CLASS +
     (type === 'error'
-      ? 'text-red-400'
+      ? ' text-red-400'
       : type === 'success'
-      ? 'text-green-400'
-      : 'text-slate-400');
+        ? ' text-green-400'
+        : ' text-slate-400');
+  messageCloseEl.classList.remove('hidden');
 
   if (messageTimer !== null) window.clearTimeout(messageTimer);
   messageTimer = window.setTimeout(clearMessage, 2000);
 }
+
+messageCloseEl.addEventListener('click', clearMessage);
 
 async function copyText(text: string, successMsg: string): Promise<void> {
   if (!text) {
@@ -296,6 +366,38 @@ function shortTimestamp(value: string | null): string {
 function notePreview(content: string): string {
   const first = content.split('\n').find((line) => line.trim() !== '');
   return first ? first.trim() : 'empty note';
+}
+
+// ---- Note status visuals ----
+
+function noteStatusColor(status: NoteStatus | null | undefined): string {
+  if (status === 'done') return 'bg-green-500';
+  if (status === 'archived') return 'bg-slate-500';
+  return 'bg-brand'; // active
+}
+
+/** A coloured dot matching the note's lifecycle status. */
+function noteStatusDot(status: NoteStatus | null | undefined): HTMLElement {
+  const dot = document.createElement('span');
+  dot.className = `inline-block h-2 w-2 shrink-0 rounded-full ${noteStatusColor(status)}`;
+  dot.title = status ?? 'active';
+  return dot;
+}
+
+/** A labelled badge for the note's lifecycle status. */
+function noteStatusBadge(status: NoteStatus | null | undefined): HTMLElement {
+  const span = document.createElement('span');
+  const label = status ?? 'active';
+  const cls =
+    'inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ' +
+    (label === 'done'
+      ? 'bg-green-500/20 text-green-400'
+      : label === 'archived'
+        ? 'bg-base-600 text-slate-400'
+        : 'bg-brand/20 text-brand-light');
+  span.className = cls;
+  span.textContent = label;
+  return span;
 }
 
 /** Stored "YYYY-MM-DD HH:MM[:SS]" -> "YYYY-MM-DDTHH:MM" for datetime-local. */
@@ -371,27 +473,36 @@ function renderModeChrome(): void {
   const isLinks = mode === 'links';
   const isNotes = mode === 'notes';
   const isAi = mode === 'ai';
+  const isKanban = mode === 'kanban';
+  sidebarList.classList.toggle('min-h-24', isKanban);
   appSidebar.classList.toggle('hidden', settingsOpen);
   setShown(linksView, !settingsOpen && isLinks, 'flex');
   setShown(notesView, !settingsOpen && isNotes, 'flex');
   setShown(aiView, !settingsOpen && isAi, 'flex');
+  setShown(kanbanView, !settingsOpen && isKanban, 'flex');
   setShown(settingsView, settingsOpen, 'flex');
   settingsBtn.setAttribute('aria-pressed', String(settingsOpen));
   settingsBtn.title = settingsOpen ? 'Back to workspace' : 'Settings';
   settingsBtn.setAttribute('aria-label', settingsOpen ? 'Back to workspace' : 'Settings');
 
-  listTitle.textContent = isAi ? 'Chats' : isLinks ? 'Links' : 'Notes';
+  listTitle.textContent = isAi ? 'Chats' : isLinks ? 'Links' : isKanban ? 'Backlog' : 'Notes';
   newBtn.textContent = isAi ? '+ New chat' : isLinks ? '+ New link' : '+ New note';
   newBtn.title = isAi ? 'New chat' : isLinks ? 'New link' : 'New note';
   refreshAllBtn.classList.toggle('hidden', !isLinks);
   folderNewBtn.classList.toggle('hidden', !isNotes);
   itemCountLabel.textContent = isAi ? 'chat(s)' : isLinks ? 'link(s)' : 'note(s)';
 
-  searchInput.value = isAi ? aiSearch : isLinks ? linkSearch : noteSearch;
-  searchInput.placeholder = isAi ? 'Search chats…' : isLinks ? 'Search links…' : 'Search notes…';
+  searchInput.value = isAi ? aiSearch : isLinks ? linkSearch : isKanban ? kanbanSearch : noteSearch;
+  searchInput.placeholder = isAi
+    ? 'Search chats…'
+    : isLinks
+      ? 'Search links…'
+      : isKanban
+        ? 'Search backlog…'
+        : 'Search notes…';
   searchInput.setAttribute(
     'aria-label',
-    isAi ? 'Search chats' : isLinks ? 'Search links' : 'Search notes'
+    isAi ? 'Search chats' : isLinks ? 'Search links' : isKanban ? 'Search backlog' : 'Search notes'
   );
   syncSearchClear();
 }
@@ -402,6 +513,7 @@ function setMode(next: Mode): void {
   clearMessage();
   persistMode(mode);
   if (next === 'ai') void ensureAiLoaded();
+  if (next === 'kanban') void ensureKanbanLoaded();
   renderModeChrome();
   render();
 }
@@ -420,6 +532,8 @@ function render(): void {
     renderLinks();
   } else if (mode === 'notes') {
     renderNotes();
+  } else if (mode === 'kanban') {
+    renderKanban();
   } else {
     renderAi();
   }
@@ -1093,9 +1207,13 @@ function makeNoteItem(note: Note, depth = 0, showPath = false): HTMLLIElement {
 
   const title = document.createElement('div');
   title.className =
-    'truncate text-sm font-semibold ' +
+    'flex min-w-0 items-center gap-1.5 truncate text-sm font-semibold ' +
     (note.id === selectedNoteId ? 'text-white' : 'text-slate-200');
-  title.textContent = note.name || 'Untitled';
+  title.appendChild(noteStatusDot(note.status));
+  const titleText = document.createElement('span');
+  titleText.className = 'truncate';
+  titleText.textContent = note.name || 'Untitled';
+  title.appendChild(titleText);
 
   const sub = document.createElement('div');
   sub.className = 'truncate text-xs text-slate-500';
@@ -1255,6 +1373,8 @@ function renderNoteDetail(): void {
   noteTitle.readOnly = true;
   noteMeta.textContent = `Created ${fmt(note.created_at)} · Updated ${fmt(note.updated_at)}`;
   populateFolderSelect(noteDetailFolder, note.folder_id, { includeNone: true });
+  noteDetailStatus.value = note.status ?? 'active';
+  noteDetailStatusDot.className = `h-2 w-2 rounded-full ${noteStatusColor(note.status)}`;
   noteContent.value = note.content;
   noteContent.readOnly = true;
   noteContent.classList.toggle('italic', note.content.trim() === '');
@@ -1771,6 +1891,9 @@ function applySearch(): void {
   } else if (mode === 'notes') {
     noteSearch = searchInput.value;
     renderNotes();
+  } else if (mode === 'kanban') {
+    kanbanSearch = searchInput.value;
+    renderKanbanSidebar();
   } else {
     aiSearch = searchInput.value;
     renderAiSidebar();
@@ -2180,12 +2303,19 @@ function updateNoteCharCount(): void {
   noteContentCount.textContent = String(noteContentInput.value.length);
 }
 
-function openNoteModal(note: Note | null): void {
+function openNoteModal(
+  note: Note | null,
+  kanbanColumnId: string | null = null,
+  boardId: string | null = null
+): void {
   noteModalTitle.textContent = note ? 'Edit Note' : 'New Note';
   noteIdInput.value = note ? String(note.id) : '';
   noteNameInput.value = note ? note.name : '';
   noteContentInput.value = note ? note.content : '';
   populateFolderSelect(noteFolderSelect, note ? note.folder_id : null, { includeNone: true });
+  noteStatusSelect.value = note ? note.status : 'active';
+  noteModalColumnId = kanbanColumnId;
+  noteModalBoardId = boardId;
   noteFormError.textContent = '';
   updateNoteCharCount();
   noteModal.classList.remove('hidden');
@@ -2218,20 +2348,30 @@ async function handleNoteSubmit(e: Event): Promise<void> {
   try {
     const editingId = noteIdInput.value ? noteIdInput.value : null;
     const folderId = noteFolderSelect.value || null;
+    const status = noteStatusSelect.value as NoteStatus;
     let res;
     if (editingId !== null) {
-      const input: NoteUpdateInput = { name, content, folder_id: folderId };
+      const input: NoteUpdateInput = { name, content, folder_id: folderId, status };
       res = await window.notes.update(editingId, input);
     } else {
-      const input: NoteCreateInput = { name, content, folder_id: folderId };
+      const input: NoteCreateInput = {
+        name,
+        content,
+        folder_id: folderId,
+        status,
+        board_id: noteModalBoardId,
+        kanban_column_id: noteModalColumnId,
+      };
       res = await window.notes.create(input);
     }
 
     if (res.ok) {
       selectedNoteId = res.note.id;
+      noteModalColumnId = null;
       closeNoteModal();
       setMessage(editingId !== null ? 'Note saved.' : 'Note created.', 'success');
       await loadNotes();
+      if (mode === 'kanban') renderKanban();
     } else {
       noteFormError.textContent = res.error || 'Something went wrong.';
     }
@@ -2252,8 +2392,731 @@ async function deleteNote(note: Note): Promise<void> {
     if (selectedNoteId === note.id) selectedNoteId = null;
     setMessage('Note deleted.', 'success');
     await loadNotes();
+    if (mode === 'kanban') renderKanban();
   } else {
     setMessage(res.error || 'Failed to delete.', 'error');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Kanban board
+// ---------------------------------------------------------------------------
+
+const GRIP_SVG =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">' +
+  '<circle cx="8" cy="6" r="1.5"></circle><circle cx="16" cy="6" r="1.5"></circle>' +
+  '<circle cx="8" cy="12" r="1.5"></circle><circle cx="16" cy="12" r="1.5"></circle>' +
+  '<circle cx="8" cy="18" r="1.5"></circle><circle cx="16" cy="18" r="1.5"></circle></svg>';
+
+/**
+ * Backlog = every note not assigned to a column, shared across all boards so
+ * any note is available from any board. Notes only leave the Backlog once they
+ * are placed in a column on a specific board.
+ */
+function backlogNotes(): Note[] {
+  const q = kanbanSearch.trim().toLowerCase();
+  return notes
+    .filter((n) => n.kanban_column_id === null)
+    .filter((n) => q === '' || n.name.toLowerCase().includes(q))
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+}
+
+function ensureKanbanLoaded(): void {
+  void loadBoards();
+}
+
+async function loadBoards(): Promise<void> {
+  try {
+    const res = await window.boards.list();
+    if (!res.ok) {
+      setMessage(res.error || 'Failed to load boards.', 'error');
+      return;
+    }
+    boards = res.boards;
+    if (!boards.some((b) => b.id === activeBoardId)) {
+      activeBoardId = boards.length > 0 ? boards[0].id : null;
+    }
+    await loadKanbanColumns();
+  } catch (err) {
+    console.error('Failed to load boards:', err);
+  }
+}
+
+async function loadKanbanColumns(): Promise<void> {
+  if (activeBoardId === null) {
+    kanbanColumns = [];
+    if (mode === 'kanban') renderKanban();
+    return;
+  }
+  try {
+    const res = await window.kanban.list(activeBoardId);
+    if (res.ok) {
+      kanbanColumns = res.columns;
+      if (mode === 'kanban') renderKanban();
+    } else {
+      setMessage(res.error || 'Failed to load the board.', 'error');
+    }
+  } catch (err) {
+    console.error('Failed to load kanban columns:', err);
+  }
+}
+
+function renderKanban(): void {
+  renderBoardBar();
+  renderKanbanSidebar();
+  renderKanbanBoard();
+}
+
+function renderKanbanSidebar(): void {
+  sidebarList.innerHTML = '';
+  const backlog = backlogNotes();
+  itemCount.textContent = String(backlog.length);
+
+  if (backlog.length === 0) {
+    sidebarEmpty.textContent = kanbanSearch.trim() ? 'No matches.' : 'Backlog is empty.';
+    sidebarEmpty.classList.remove('hidden');
+    sidebarNoMatch.classList.add('hidden');
+    return;
+  }
+  sidebarEmpty.classList.add('hidden');
+  sidebarNoMatch.classList.add('hidden');
+
+  for (const note of backlog) sidebarList.appendChild(makeBacklogCard(note));
+}
+
+function renderKanbanBoard(): void {
+  kanbanBoard.innerHTML = '';
+
+  if (activeBoardId === null) {
+    const empty = document.createElement('div');
+    empty.className = 'flex w-full items-center justify-center py-16 text-sm text-slate-500';
+    empty.textContent = 'No boards yet — create one to get started.';
+    kanbanBoard.appendChild(empty);
+    return;
+  }
+
+  for (const column of kanbanColumns) {
+    kanbanBoard.appendChild(makeKanbanColumn(column));
+  }
+  kanbanBoard.appendChild(makeAddColumnButton());
+}
+
+/** A card in the Backlog sidebar; draggable onto a column. */
+function makeBacklogCard(note: Note): HTMLLIElement {
+  const item = document.createElement('li');
+  item.dataset.id = String(note.id);
+  item.className =
+    'mb-1 flex cursor-pointer select-none items-center gap-3 rounded-lg px-3 py-2 text-left transition hover:bg-base-700';
+
+  const icon = document.createElement('span');
+  icon.className = 'pointer-events-none flex h-6 w-6 shrink-0 items-center justify-center text-slate-500';
+  icon.innerHTML = NOTE_ICON_SVG;
+
+  const textWrap = document.createElement('div');
+  textWrap.className = 'pointer-events-none min-w-0 flex-1';
+  const title = document.createElement('div');
+  title.className = 'flex min-w-0 items-center gap-1.5 text-sm font-semibold text-slate-200';
+  title.appendChild(noteStatusDot(note.status));
+  const titleText = document.createElement('span');
+  titleText.className = 'truncate';
+  titleText.textContent = note.name || 'Untitled';
+  title.appendChild(titleText);
+  const sub = document.createElement('div');
+  sub.className = 'truncate text-xs text-slate-500';
+  sub.textContent = notePreview(note.content);
+  textWrap.append(title, sub);
+
+  item.append(icon, textWrap);
+  item.addEventListener('click', () => openNoteModal(note));
+  item.draggable = true;
+  item.addEventListener('dragstart', (e) => {
+    draggingCardId = note.id;
+    item.classList.add('dragging');
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', note.id);
+    }
+  });
+  item.addEventListener('dragend', () => {
+    item.classList.remove('dragging');
+    draggingCardId = null;
+    clearKanbanDropTargets();
+  });
+  return item;
+}
+
+/** A note card inside a column; draggable between columns or back to the Backlog. */
+function makeKanbanCard(note: Note): HTMLElement {
+  const card = document.createElement('div');
+  card.dataset.id = String(note.id);
+  card.className =
+    'group mb-2 cursor-grab rounded-lg border border-base-600 bg-base-700 p-3 transition hover:border-brand';
+
+  const top = document.createElement('div');
+  top.className = 'flex items-center gap-1.5';
+  top.appendChild(noteStatusDot(note.status));
+  const name = document.createElement('span');
+  name.className = 'min-w-0 flex-1 truncate text-sm font-semibold text-slate-100';
+  name.textContent = note.name || 'Untitled';
+  top.appendChild(name);
+  card.appendChild(top);
+
+  if (note.content.trim() !== '') {
+    const body = document.createElement('p');
+    body.className = 'mt-1 line-clamp-3 whitespace-pre-wrap break-words text-xs text-slate-400';
+    body.textContent = notePreview(note.content);
+    card.appendChild(body);
+  }
+
+  const footer = document.createElement('div');
+  footer.className = 'mt-2 flex items-center justify-between gap-2';
+  const time = document.createElement('span');
+  time.className = 'text-[10px] text-slate-500';
+  time.textContent = shortTimestamp(note.updated_at);
+  footer.appendChild(time);
+  footer.appendChild(noteStatusBadge(note.status));
+  card.appendChild(footer);
+
+  card.addEventListener('click', () => openNoteModal(note));
+  card.draggable = true;
+  card.addEventListener('dragstart', (e) => {
+    draggingCardId = note.id;
+    card.classList.add('dragging');
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', note.id);
+    }
+  });
+  card.addEventListener('dragend', () => {
+    card.classList.remove('dragging');
+    draggingCardId = null;
+    clearKanbanDropTargets();
+  });
+  return card;
+}
+
+/** A column: draggable header (reorder) + a drop-zone body of note cards. */
+function makeKanbanColumn(column: KanbanColumn): HTMLElement {
+  const columnEl = document.createElement('div');
+  columnEl.className =
+    'flex max-h-full w-72 shrink-0 flex-col rounded-xl border border-base-600 bg-base-800';
+  columnEl.dataset.columnId = column.id;
+
+  const header = document.createElement('div');
+  header.className =
+    'flex items-center gap-1.5 rounded-t-xl border-b border-base-600 bg-base-800 px-3 py-2.5';
+
+  const grip = document.createElement('span');
+  grip.className = 'cursor-grab text-slate-500';
+  grip.title = 'Drag to reorder';
+  grip.innerHTML = GRIP_SVG;
+
+  const title = document.createElement('span');
+  title.className = 'min-w-0 flex-1 truncate text-sm font-bold text-slate-100';
+  title.textContent = column.name;
+
+  const columnNotes = notes.filter((n) => n.kanban_column_id === column.id);
+  const count = document.createElement('span');
+  count.className = 'rounded bg-base-700 px-1.5 py-0.5 text-[10px] text-slate-400';
+  count.textContent = String(columnNotes.length);
+
+  const addBtn = makeColumnActionButton('+', 'Add note', () => openNoteModal(null, column.id));
+  const renameBtn = makeColumnActionButton('✎', 'Rename column', () =>
+    openKanbanColumnModal('rename', column.id)
+  );
+  const deleteBtn = makeColumnActionButton('✕', 'Delete column', () =>
+    void deleteKanbanColumnById(column.id)
+  );
+
+  header.append(grip, title, count, addBtn, renameBtn, deleteBtn);
+  columnEl.appendChild(header);
+
+  // Dragging the header reorders the column.
+  header.draggable = true;
+  header.addEventListener('dragstart', (e) => {
+    draggingColumnId = column.id;
+    header.classList.add('dragging');
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', column.id);
+    }
+  });
+  header.addEventListener('dragend', () => {
+    header.classList.remove('dragging');
+    draggingColumnId = null;
+    clearKanbanDropTargets();
+  });
+
+  const body = document.createElement('div');
+  body.className =
+    'kanban-column-body min-h-[60px] flex-1 overflow-y-auto p-2 transition';
+  body.dataset.columnId = column.id;
+  if (columnNotes.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'px-2 py-4 text-center text-xs text-slate-600';
+    empty.textContent = 'Drop notes here';
+    body.appendChild(empty);
+  } else {
+    for (const note of columnNotes) body.appendChild(makeKanbanCard(note));
+  }
+  columnEl.appendChild(body);
+
+  attachKanbanDropTargets(columnEl, body, column.id);
+  return columnEl;
+}
+
+function makeColumnActionButton(
+  label: string,
+  title: string,
+  onClick: () => void
+): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.title = title;
+  btn.setAttribute('aria-label', title);
+  btn.textContent = label;
+  btn.className =
+    'rounded p-0.5 text-xs leading-none text-slate-500 transition hover:bg-base-600 hover:text-slate-100';
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    onClick();
+  });
+  return btn;
+}
+
+function makeAddColumnButton(): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className =
+    'flex h-24 w-60 shrink-0 items-center justify-center gap-2 rounded-xl border border-dashed border-base-600 text-sm font-semibold text-slate-500 transition hover:border-brand hover:text-brand-light';
+  btn.textContent = '+ Add column';
+  btn.addEventListener('click', () => openKanbanColumnModal('create', null));
+  return btn;
+}
+
+// ---- Kanban drag-and-drop ----
+
+function clearKanbanDropTargets(): void {
+  document
+    .querySelectorAll('.drop-target, .drop-left, .drop-right')
+    .forEach((el) => el.classList.remove('drop-target', 'drop-left', 'drop-right'));
+}
+
+/** Wires a column as a drop target for both note cards and column reorder. */
+function attachKanbanDropTargets(
+  columnEl: HTMLElement,
+  body: HTMLElement,
+  columnId: string
+): void {
+  // Dropping a note card into this column.
+  body.addEventListener('dragover', (e) => {
+    if (draggingCardId === null) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    body.classList.add('drop-target');
+  });
+  body.addEventListener('dragleave', (e) => {
+    if (e.relatedTarget instanceof Node && body.contains(e.relatedTarget)) return;
+    body.classList.remove('drop-target');
+  });
+  body.addEventListener('drop', (e) => {
+    if (draggingCardId === null) return;
+    e.preventDefault();
+    body.classList.remove('drop-target');
+    void moveCardToColumn(draggingCardId, columnId);
+  });
+
+  // Dropping a column here reorders it (before/after based on the pointer).
+  columnEl.addEventListener('dragover', (e) => {
+    if (draggingColumnId === null || draggingColumnId === columnId) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    const rect = columnEl.getBoundingClientRect();
+    const before = e.clientX < rect.left + rect.width / 2;
+    columnEl.classList.remove('drop-left', 'drop-right');
+    columnEl.classList.add(before ? 'drop-left' : 'drop-right');
+  });
+  columnEl.addEventListener('dragleave', (e) => {
+    if (e.relatedTarget instanceof Node && columnEl.contains(e.relatedTarget)) return;
+    columnEl.classList.remove('drop-left', 'drop-right');
+  });
+  columnEl.addEventListener('drop', (e) => {
+    if (draggingColumnId === null || draggingColumnId === columnId) return;
+    e.preventDefault();
+    const rect = columnEl.getBoundingClientRect();
+    const before = e.clientX < rect.left + rect.width / 2;
+    columnEl.classList.remove('drop-left', 'drop-right');
+    void reorderColumnDrop(columnId, before);
+  });
+}
+
+/** The sidebar Backlog is a drop target that un-assigns a note from its column. */
+function attachBacklogDropTarget(): void {
+  sidebarList.addEventListener('dragover', (e) => {
+    if (draggingCardId === null) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    sidebarList.classList.add('drop-target');
+  });
+  sidebarList.addEventListener('dragleave', (e) => {
+    if (e.relatedTarget instanceof Node && sidebarList.contains(e.relatedTarget)) return;
+    sidebarList.classList.remove('drop-target');
+  });
+  sidebarList.addEventListener('drop', (e) => {
+    if (draggingCardId === null) return;
+    e.preventDefault();
+    sidebarList.classList.remove('drop-target');
+    void moveCardToColumn(draggingCardId, null);
+  });
+}
+
+async function moveCardToColumn(noteId: string, columnId: string | null): Promise<void> {
+  const note = notes.find((n) => n.id === noteId);
+  draggingCardId = null;
+  clearKanbanDropTargets();
+  if (!note) return;
+  if (columnId === (note.kanban_column_id ?? null)) return;
+
+  try {
+    const res = await window.notes.update(note.id, {
+      name: note.name,
+      content: note.content,
+      board_id: activeBoardId,
+      kanban_column_id: columnId,
+    });
+    if (res.ok) {
+      setMessage(columnId ? 'Note moved to column.' : 'Note moved to Backlog.', 'success');
+      await loadNotes();
+      if (mode === 'kanban') renderKanban();
+    } else {
+      setMessage(res.error || 'Could not move the note.', 'error');
+    }
+  } catch (err) {
+    setMessage('Could not move the note.', 'error');
+    console.error(err);
+  }
+}
+
+async function reorderColumnDrop(targetId: string, before: boolean): Promise<void> {
+  const draggedId = draggingColumnId;
+  draggingColumnId = null;
+  clearKanbanDropTargets();
+  if (draggedId === null || draggedId === targetId) return;
+
+  const without = kanbanColumns.filter((c) => c.id !== draggedId).map((c) => c.id);
+  const targetIndex = without.indexOf(targetId);
+  if (targetIndex === -1) return;
+  without.splice(before ? targetIndex : targetIndex + 1, 0, draggedId);
+
+  if (activeBoardId === null) return;
+  try {
+    const res = await window.kanban.reorder(activeBoardId, without);
+    if (res.ok) {
+      kanbanColumns = res.columns;
+      setMessage('Column order saved.', 'success');
+      if (mode === 'kanban') renderKanbanBoard();
+    } else {
+      setMessage(res.error || 'Could not reorder columns.', 'error');
+    }
+  } catch (err) {
+    setMessage('Could not reorder columns.', 'error');
+    console.error(err);
+  }
+}
+
+// ---- Board CRUD ----
+
+type BoardModalAction = 'create' | 'rename';
+
+function renderBoardBar(): void {
+  kanbanBoardBar.innerHTML = '';
+
+  for (const board of boards) {
+    kanbanBoardBar.appendChild(makeBoardChip(board));
+  }
+
+  const addBtn = document.createElement('button');
+  addBtn.type = 'button';
+  addBtn.className =
+    'flex h-8 shrink-0 items-center gap-1 rounded-lg border border-dashed border-base-600 px-3 text-sm font-semibold text-slate-500 transition hover:border-brand hover:text-brand-light';
+  addBtn.textContent = '+ Board';
+  addBtn.addEventListener('click', () => openBoardModal('create', null));
+  kanbanBoardBar.appendChild(addBtn);
+}
+
+function makeBoardChip(board: Board): HTMLElement {
+  const chip = document.createElement('div');
+  chip.dataset.boardId = board.id;
+  const active = board.id === activeBoardId;
+  chip.className =
+    'group flex shrink-0 cursor-pointer select-none items-center gap-1 rounded-lg px-3 py-1.5 text-sm font-semibold transition ' +
+    (active ? 'bg-brand text-white' : 'bg-base-700 text-slate-300 hover:bg-base-600');
+
+  const name = document.createElement('span');
+  name.className = 'max-w-[180px] truncate';
+  name.textContent = board.name;
+  name.title = board.name;
+
+  const renameBtn = makeColumnActionButton('✎', 'Rename board', () =>
+    openBoardModal('rename', board.id)
+  );
+  const deleteBtn = makeColumnActionButton('✕', 'Delete board', () =>
+    void deleteBoardById(board.id)
+  );
+
+  chip.append(name, renameBtn, deleteBtn);
+  chip.addEventListener('click', () => selectBoard(board.id));
+
+  // Drag to reorder boards.
+  chip.draggable = true;
+  chip.addEventListener('dragstart', (e) => {
+    draggingBoardId = board.id;
+    chip.classList.add('dragging');
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', board.id);
+    }
+  });
+  chip.addEventListener('dragend', () => {
+    chip.classList.remove('dragging');
+    draggingBoardId = null;
+    clearBoardDropTargets();
+  });
+  chip.addEventListener('dragover', (e) => {
+    if (draggingBoardId === null || draggingBoardId === board.id) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    const rect = chip.getBoundingClientRect();
+    const before = e.clientX < rect.left + rect.width / 2;
+    clearBoardDropTargets();
+    chip.classList.add(before ? 'drop-left' : 'drop-right');
+  });
+  chip.addEventListener('dragleave', () => {
+    chip.classList.remove('drop-left', 'drop-right');
+  });
+  chip.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const rect = chip.getBoundingClientRect();
+    const before = e.clientX < rect.left + rect.width / 2;
+    chip.classList.remove('drop-left', 'drop-right');
+    void reorderBoardDrop(board.id, before);
+  });
+
+  return chip;
+}
+
+function clearBoardDropTargets(): void {
+  kanbanBoardBar
+    .querySelectorAll('.drop-left, .drop-right')
+    .forEach((el) => el.classList.remove('drop-left', 'drop-right'));
+}
+
+async function reorderBoardDrop(targetId: string, before: boolean): Promise<void> {
+  const draggedId = draggingBoardId;
+  draggingBoardId = null;
+  clearBoardDropTargets();
+  if (draggedId === null || draggedId === targetId) return;
+
+  const without = boards.filter((b) => b.id !== draggedId).map((b) => b.id);
+  const targetIndex = without.indexOf(targetId);
+  if (targetIndex === -1) return;
+  without.splice(before ? targetIndex : targetIndex + 1, 0, draggedId);
+
+  try {
+    const res = await window.boards.reorder(without);
+    if (res.ok) {
+      boards = res.boards;
+      if (mode === 'kanban') renderBoardBar();
+    } else {
+      setMessage(res.error || 'Could not reorder boards.', 'error');
+    }
+  } catch (err) {
+    setMessage('Could not reorder boards.', 'error');
+    console.error(err);
+  }
+}
+
+function selectBoard(id: string): void {
+  if (id === activeBoardId) return;
+  activeBoardId = id;
+  renderBoardBar();
+  void loadKanbanColumns();
+}
+
+function openBoardModal(action: BoardModalAction, boardId: string | null): void {
+  boardIdInput.value = boardId ?? '';
+  boardActionInput.value = action;
+  boardFormError.textContent = '';
+  boardNameInput.value = '';
+  boardModalTitle.textContent = action === 'create' ? 'New Board' : 'Rename Board';
+  if (action === 'rename' && boardId) {
+    const board = boards.find((b) => b.id === boardId);
+    boardNameInput.value = board ? board.name : '';
+  }
+  boardModal.classList.remove('hidden');
+  boardModal.classList.add('flex');
+  boardNameInput.focus();
+}
+
+function closeBoardModal(): void {
+  boardModal.classList.add('hidden');
+  boardModal.classList.remove('flex');
+}
+
+async function handleBoardSubmit(e: Event): Promise<void> {
+  e.preventDefault();
+  boardFormError.textContent = '';
+  const action = boardActionInput.value as BoardModalAction;
+  const id = boardIdInput.value;
+  const name = boardNameInput.value.trim();
+
+  if (!name) {
+    boardFormError.textContent = 'Board name is required.';
+    return;
+  }
+
+  boardSaveBtn.disabled = true;
+  try {
+    let res;
+    if (action === 'rename') {
+      const input: BoardUpdateInput = { name };
+      res = await window.boards.rename(id, input);
+    } else {
+      const input: BoardCreateInput = { name };
+      res = await window.boards.create(input);
+    }
+
+    if (res.ok) {
+      closeBoardModal();
+      setMessage(action === 'create' ? 'Board created.' : 'Board renamed.', 'success');
+      if (action === 'create') activeBoardId = res.board.id;
+      await loadBoards();
+    } else {
+      boardFormError.textContent = res.error || 'Something went wrong.';
+    }
+  } catch (err) {
+    boardFormError.textContent = 'Something went wrong.';
+    console.error(err);
+  } finally {
+    boardSaveBtn.disabled = false;
+  }
+}
+
+async function deleteBoardById(id: string): Promise<void> {
+  const board = boards.find((b) => b.id === id);
+  if (!board) return;
+  if (
+    !window.confirm(
+      `Delete board "${board.name}"? Its columns are removed and its notes are detached (not deleted).`
+    )
+  ) {
+    return;
+  }
+
+  try {
+    const res = await window.boards.remove(id);
+    if (res.ok) {
+      if (activeBoardId === id) activeBoardId = null;
+      setMessage('Board deleted.', 'success');
+      await loadBoards();
+      await loadNotes();
+    } else {
+      setMessage(res.error || 'Could not delete the board.', 'error');
+    }
+  } catch (err) {
+    setMessage('Could not delete the board.', 'error');
+    console.error(err);
+  }
+}
+
+// ---- Kanban column CRUD ----
+
+type KanbanColumnModalAction = 'create' | 'rename';
+
+function openKanbanColumnModal(
+  action: KanbanColumnModalAction,
+  columnId: string | null
+): void {
+  kanbanColumnIdInput.value = columnId ?? '';
+  kanbanColumnActionInput.value = action;
+  kanbanColumnFormError.textContent = '';
+  kanbanColumnNameInput.value = '';
+  kanbanColumnModalTitle.textContent = action === 'create' ? 'New Column' : 'Rename Column';
+  if (action === 'rename' && columnId) {
+    const column = kanbanColumns.find((c) => c.id === columnId);
+    kanbanColumnNameInput.value = column ? column.name : '';
+  }
+  kanbanColumnModal.classList.remove('hidden');
+  kanbanColumnModal.classList.add('flex');
+  kanbanColumnNameInput.focus();
+}
+
+function closeKanbanColumnModal(): void {
+  kanbanColumnModal.classList.add('hidden');
+  kanbanColumnModal.classList.remove('flex');
+}
+
+async function handleKanbanColumnSubmit(e: Event): Promise<void> {
+  e.preventDefault();
+  kanbanColumnFormError.textContent = '';
+  const action = kanbanColumnActionInput.value as KanbanColumnModalAction;
+  const id = kanbanColumnIdInput.value;
+  const name = kanbanColumnNameInput.value.trim();
+
+  if (!name) {
+    kanbanColumnFormError.textContent = 'Column name is required.';
+    return;
+  }
+
+  if (action === 'create' && activeBoardId === null) {
+    kanbanColumnFormError.textContent = 'Create a board first.';
+    return;
+  }
+
+  kanbanColumnSaveBtn.disabled = true;
+  try {
+    let res;
+    if (action === 'rename') {
+      const input: KanbanColumnUpdateInput = { name };
+      res = await window.kanban.rename(id, input);
+    } else {
+      const input: KanbanColumnCreateInput = { board_id: activeBoardId!, name };
+      res = await window.kanban.create(input);
+    }
+
+    if (res.ok) {
+      closeKanbanColumnModal();
+      setMessage(action === 'create' ? 'Column created.' : 'Column renamed.', 'success');
+      await loadKanbanColumns();
+    } else {
+      kanbanColumnFormError.textContent = res.error || 'Something went wrong.';
+    }
+  } catch (err) {
+    kanbanColumnFormError.textContent = 'Something went wrong.';
+    console.error(err);
+  } finally {
+    kanbanColumnSaveBtn.disabled = false;
+  }
+}
+
+async function deleteKanbanColumnById(id: string): Promise<void> {
+  const column = kanbanColumns.find((c) => c.id === id);
+  if (!column) return;
+  if (!window.confirm(`Delete column "${column.name}"? Its notes move back to the Backlog (not deleted).`)) {
+    return;
+  }
+
+  try {
+    const res = await window.kanban.remove(id);
+    if (res.ok) {
+      setMessage('Column deleted.', 'success');
+      await Promise.all([loadKanbanColumns(), loadNotes()]);
+    } else {
+      setMessage(res.error || 'Could not delete the column.', 'error');
+    }
+  } catch (err) {
+    setMessage('Could not delete the column.', 'error');
+    console.error(err);
   }
 }
 
@@ -3130,6 +3993,7 @@ refreshAllBtn.addEventListener('click', () => void refreshAllLinks());
 newBtn.addEventListener('click', () => {
   if (mode === 'links') openLinkModal(null);
   else if (mode === 'notes') openNoteModal(null);
+  else if (mode === 'kanban') openNoteModal(null, null, activeBoardId);
   else void newAiConversation();
 });
 
@@ -3185,6 +4049,56 @@ folderForm.addEventListener('submit', (e) => void handleFolderSubmit(e));
 folderCancelBtn.addEventListener('click', closeFolderModal);
 folderModal.addEventListener('click', (e) => {
   if (e.target === folderModal) closeFolderModal();
+});
+
+// ---- Board wiring ----
+
+boardForm.addEventListener('submit', (e) => void handleBoardSubmit(e));
+boardCancelBtn.addEventListener('click', closeBoardModal);
+boardModal.addEventListener('click', (e) => {
+  if (e.target === boardModal) closeBoardModal();
+});
+
+// ---- Kanban column wiring ----
+
+kanbanColumnForm.addEventListener('submit', (e) => void handleKanbanColumnSubmit(e));
+kanbanColumnCancelBtn.addEventListener('click', closeKanbanColumnModal);
+kanbanColumnModal.addEventListener('click', (e) => {
+  if (e.target === kanbanColumnModal) closeKanbanColumnModal();
+});
+
+// The Backlog sidebar is a persistent drop target for note cards.
+attachBacklogDropTarget();
+
+// ---- Note status wiring ----
+
+noteDetailStatus.addEventListener('change', () => {
+  const note = notes.find((n) => n.id === selectedNoteId);
+  if (!note) return;
+  const status = noteDetailStatus.value as NoteStatus;
+  if (status === note.status) return;
+  void (async () => {
+    try {
+      const res = await window.notes.update(note.id, {
+        name: note.name,
+        content: note.content,
+        status,
+      });
+      if (res.ok) {
+        setMessage('Note status updated.', 'success');
+        await loadNotes();
+        if (mode === 'notes') renderNoteDetail();
+        if (mode === 'kanban') renderKanban();
+      } else {
+        setMessage(res.error || 'Could not update the status.', 'error');
+        noteDetailStatus.value = note.status;
+      }
+    } catch (err) {
+      setMessage('Could not update the status.', 'error');
+      console.error(err);
+      noteDetailStatus.value = note.status;
+    }
+  })();
 });
 
 noteDetailFolder.addEventListener('change', () => {
@@ -3293,6 +4207,10 @@ document.addEventListener('keydown', (e) => {
       closeAiNoteModal();
     } else if (!folderModal.classList.contains('hidden')) {
       closeFolderModal();
+    } else if (!boardModal.classList.contains('hidden')) {
+      closeBoardModal();
+    } else if (!kanbanColumnModal.classList.contains('hidden')) {
+      closeKanbanColumnModal();
     } else if (settingsOpen) {
       setSettingsOpen(false);
     }
@@ -3376,7 +4294,7 @@ async function boot(): Promise<void> {
   greeting.classList.remove('hidden');
   accountName.textContent = session.username;
 
-  await Promise.all([loadLinks(), loadNotes(), loadFolders()]);
+  await Promise.all([loadLinks(), loadNotes(), loadFolders(), loadKanbanColumns()]);
   void ensureAiLoaded();
   render();
 }

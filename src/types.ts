@@ -91,6 +91,12 @@ export interface Note {
   content: string;
   /** Owning folder id, or null when the note is unfiled. */
   folder_id: string | null;
+  /** Board the note lives on, or null when it is on no board. */
+  board_id: string | null;
+  /** Kanban column the note sits in, or null when it is in the Backlog. */
+  kanban_column_id: string | null;
+  /** Lifecycle status of the note. */
+  status: NoteStatus;
   created_at: string;
   updated_at: string;
 }
@@ -101,16 +107,26 @@ export interface NoteCreateInput {
   content?: string | null;
   /** Owning folder id; omitted/null leaves the note unfiled. */
   folder_id?: string | null;
+  /** Board the note lives on; omitted/null leaves the note off every board. */
+  board_id?: string | null;
+  /** Kanban column id; omitted/null puts the note in the Backlog. */
+  kanban_column_id?: string | null;
+  /** Lifecycle status; defaults to 'active'. */
+  status?: NoteStatus;
 }
 
 /**
- * Fields a user may set when updating a note. `folder_id` is optional: when
- * omitted the note keeps its current folder; `null` moves it to unfiled.
+ * Fields a user may set when updating a note. `folder_id`, `board_id`,
+ * `kanban_column_id` and `status` are optional: when omitted the note keeps its
+ * current value; `null` for the id fields clears the association.
  */
 export interface NoteUpdateInput {
   name: string;
   content?: string | null;
   folder_id?: string | null;
+  board_id?: string | null;
+  kanban_column_id?: string | null;
+  status?: NoteStatus;
 }
 
 export type NoteResult =
@@ -159,6 +175,103 @@ export const FOLDER_NAME_MAX = 100;
 export const NOTE_NAME_MAX = 200;
 /** Maximum length of a note body (1 MiB of characters). */
 export const NOTE_CONTENT_MAX = 1_000_000;
+
+/** Lifecycle statuses a note may be in. */
+export const NOTE_STATUSES = ['active', 'done', 'archived'] as const;
+export type NoteStatus = (typeof NOTE_STATUSES)[number];
+export const NOTE_STATUS_DEFAULT: NoteStatus = 'active';
+
+// ---- Boards ----
+
+/**
+ * A kanban board: a named group of columns plus its own Backlog. A user may
+ * keep any number of boards, each with its own workflow stages.
+ * `position` is the manual order of boards; lower comes first.
+ */
+export interface Board {
+  id: string;
+  user_id: string;
+  name: string;
+  position: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Fields required to create a board. */
+export interface BoardCreateInput {
+  name: string;
+}
+
+/** Fields a user may set when renaming a board. */
+export interface BoardUpdateInput {
+  name: string;
+}
+
+export type BoardResult =
+  | { ok: true; board: Board }
+  | { ok: false; error: string };
+
+export type BoardListResult =
+  | { ok: true; boards: Board[] }
+  | { ok: false; error: string };
+
+export type BoardDeleteResult =
+  | { ok: true; id: string }
+  | { ok: false; error: string };
+
+export type BoardReorderResult =
+  | { ok: true; boards: Board[] }
+  | { ok: false; error: string };
+
+/** Maximum length of a board name. */
+export const BOARD_NAME_MAX = 100;
+
+// ---- Kanban columns ----
+
+/**
+ * A column on a kanban board (a workflow stage such as "To Do" or "Done").
+ * `board_id` is the owning board; `position` is the manual left-to-right order
+ * within that board (lower comes first).
+ */
+export interface KanbanColumn {
+  id: string;
+  user_id: string;
+  board_id: string;
+  name: string;
+  position: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Fields required to create a kanban column. */
+export interface KanbanColumnCreateInput {
+  board_id: string;
+  name: string;
+}
+
+/** Fields a user may set when renaming a kanban column. */
+export interface KanbanColumnUpdateInput {
+  name: string;
+}
+
+export type KanbanColumnResult =
+  | { ok: true; column: KanbanColumn }
+  | { ok: false; error: string };
+
+export type KanbanColumnListResult =
+  | { ok: true; columns: KanbanColumn[] }
+  | { ok: false; error: string };
+
+export type KanbanColumnDeleteResult =
+  | { ok: true; id: string }
+  | { ok: false; error: string };
+
+export type KanbanColumnReorderResult =
+  | { ok: true; columns: KanbanColumn[] }
+  | { ok: false; error: string };
+
+/** Maximum length of a kanban column name. */
+export const KANBAN_COLUMN_NAME_MAX = 100;
 
 // ---- AI ----
 

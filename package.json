@@ -20,7 +20,11 @@
     "pack:linux": "npm run icon && npm run build && electron-builder --linux --x64 --dir --config electron-builder.config.js",
     "dist:linux": "npm run icon && npm run build && electron-builder --linux --x64 --config electron-builder.config.js",
     "pack:arch": "npm run icon && npm run build && electron-builder --linux pacman --x64 --dir --config electron-builder.config.js",
-    "dist:arch": "npm run icon && npm run build && electron-builder --linux pacman --x64 --config electron-builder.config.js"
+    "dist:arch": "npm run icon && npm run build && electron-builder --linux pacman --x64 --config electron-builder.config.js",
+    "appimage:linux": "npm run icon && npm run build && electron-builder --linux AppImage --x64 --config electron-builder.config.js",
+    "install:linux": "node scripts/install-linux.js",
+    "update:linux": "npm run appimage:linux && npm run install:linux",
+    "update": "git pull && npm run update:linux"
   },
   "devDependencies": {
     "electron": "^45.0.0",

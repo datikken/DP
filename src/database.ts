@@ -11,26 +11,49 @@ import type {
   AiConversationResult,
   AiMessageListResult,
   AuthResult,
+  Board,
+  BoardCreateInput,
+  BoardDeleteResult,
+  BoardListResult,
+  BoardReorderResult,
+  BoardResult,
+  BoardUpdateInput,
   Conversation,
   Folder,
   FolderDeleteResult,
   FolderListResult,
   FolderResult,
+  KanbanColumn,
+  KanbanColumnCreateInput,
+  KanbanColumnDeleteResult,
+  KanbanColumnListResult,
+  KanbanColumnReorderResult,
+  KanbanColumnResult,
+  KanbanColumnUpdateInput,
   Link,
   LinkCreateInput,
   LinkDeleteResult,
   LinkListResult,
   LinkResult,
-    LinkUpdateInput,
+  LinkUpdateInput,
   Note,
   NoteCreateInput,
   NoteDeleteResult,
   NoteListResult,
   NoteResult,
+  NoteStatus,
   NoteUpdateInput,
   ToolCall,
 } from './types';
-import { FOLDER_NAME_MAX, NOTE_CONTENT_MAX, NOTE_NAME_MAX } from './types';
+import {
+  BOARD_NAME_MAX,
+  FOLDER_NAME_MAX,
+  KANBAN_COLUMN_NAME_MAX,
+  NOTE_CONTENT_MAX,
+  NOTE_NAME_MAX,
+  NOTE_STATUSES,
+  NOTE_STATUS_DEFAULT,
+} from './types';
 import { validateUrl } from './validation';
 
 let db: Database | null = null;
@@ -51,11 +74,12 @@ const LINK_COLUMNS =
 const LINK_ORDER = 'pinned DESC, position ASC, id ASC';
 
 /** Tables included in a SQL backup, in export order (parents before children). */
-const BACKUP_TABLES = ['users', 'folders', 'links', 'notes'] as const;
+const BACKUP_TABLES = ['users', 'folders', 'links', 'boards', 'kanban_columns', 'notes'] as const;
 
 /**
- * Tables every backup must contain. `folders` is deliberately absent so backups
- * created before folders existed still import (their notes are then un-filed).
+ * Tables every backup must contain. `folders` and `kanban_columns` are
+ * deliberately absent so backups created before those features existed still
+ * import (their notes are then un-filed / in the Backlog).
  */
 const REQUIRED_BACKUP_TABLES: ReadonlyArray<string> = ['users', 'links', 'notes'];
 
@@ -101,16 +125,48 @@ export function initDatabase(): Database {
     CREATE INDEX IF NOT EXISTS idx_folders_user_id ON folders(user_id);
     CREATE INDEX IF NOT EXISTS idx_folders_parent_id ON folders(parent_id);
 
+    CREATE TABLE IF NOT EXISTS boards (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_boards_user ON boards(user_id, position);
+
+    CREATE TABLE IF NOT EXISTS kanban_columns (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      board_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_kanban_columns_user ON kanban_columns(user_id, position);
+    CREATE INDEX IF NOT EXISTS idx_kanban_columns_board ON kanban_columns(board_id, position);
+
     CREATE TABLE IF NOT EXISTS notes (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
       name TEXT NOT NULL,
       content TEXT NOT NULL DEFAULT '',
       folder_id TEXT,
+      board_id TEXT,
+      kanban_column_id TEXT,
+      status TEXT NOT NULL DEFAULT 'active',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY (folder_id) REFERENCES folders(id) ON DELETE SET NULL
+      FOREIGN KEY (folder_id) REFERENCES folders(id) ON DELETE SET NULL,
+      FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE SET NULL,
+      FOREIGN KEY (kanban_column_id) REFERENCES kanban_columns(id) ON DELETE SET NULL
     );
 
     CREATE INDEX IF NOT EXISTS idx_notes_user_id ON notes(user_id);
@@ -148,6 +204,8 @@ export function initDatabase(): Database {
   migrateLinksRenameShortUrlToName();
   migrateToUuidPrimaryKeys();
   migrateNotesFolderColumn();
+  migrateNotesKanbanColumns();
+  migrateBoards();
 
   return db;
 }
@@ -309,6 +367,87 @@ function migrateNotesFolderColumn(): void {
   // The index is created here (not in the initial schema) so it is only built
   // once the column is guaranteed to exist, for both fresh and upgraded DBs.
   database.exec('CREATE INDEX IF NOT EXISTS idx_notes_folder_id ON notes(folder_id)');
+}
+
+/**
+ * Adds the kanban columns to the notes table (`kanban_column_id` for board
+ * placement and `status` for the note's lifecycle) for databases created
+ * before the kanban board existed. New databases get both from the initial
+ * schema; existing ones are patched in place. Deleting a kanban column moves
+ * its notes back to the Backlog (SET NULL) rather than deleting them.
+ */
+function migrateNotesKanbanColumns(): void {
+  const database = getDb();
+  const columns = database
+    .prepare('PRAGMA table_info(notes)')
+    .all() as unknown as Array<{ name: string }>;
+  const names = new Set(columns.map((c) => c.name));
+
+  if (!names.has('kanban_column_id')) {
+    database.exec(
+      'ALTER TABLE notes ADD COLUMN kanban_column_id TEXT REFERENCES kanban_columns(id) ON DELETE SET NULL'
+    );
+  }
+  if (!names.has('status')) {
+    database.exec("ALTER TABLE notes ADD COLUMN status TEXT NOT NULL DEFAULT 'active'");
+  }
+
+  database.exec('CREATE INDEX IF NOT EXISTS idx_notes_kanban_column ON notes(kanban_column_id)');
+}
+
+/**
+ * Adds the `board_id` relationship and creates a default board for every
+ * existing user, so databases created before boards existed keep working as a
+ * single board per user.
+ *
+ * - Patches a nullable `board_id` onto `kanban_columns` and `notes` (the fresh
+ *   schema creates both columns NOT NULL).
+ * - Creates one "My Board" for any user that has none.
+ * - Backfills every column and note without a board onto that user's board,
+ *   preserving the pre-boards behaviour (one board holding everything).
+ */
+function migrateBoards(): void {
+  const database = getDb();
+
+  const kanbanCols = database
+    .prepare('PRAGMA table_info(kanban_columns)')
+    .all() as unknown as Array<{ name: string }>;
+  if (!kanbanCols.some((c) => c.name === 'board_id')) {
+    database.exec(
+      'ALTER TABLE kanban_columns ADD COLUMN board_id TEXT REFERENCES boards(id) ON DELETE CASCADE'
+    );
+  }
+
+  const noteCols = database
+    .prepare('PRAGMA table_info(notes)')
+    .all() as unknown as Array<{ name: string }>;
+  if (!noteCols.some((c) => c.name === 'board_id')) {
+    database.exec(
+      'ALTER TABLE notes ADD COLUMN board_id TEXT REFERENCES boards(id) ON DELETE SET NULL'
+    );
+  }
+
+  const users = database
+    .prepare('SELECT id FROM users')
+    .all() as unknown as Array<{ id: string }>;
+
+  const updateColumns = database.prepare(
+    'UPDATE kanban_columns SET board_id = ? WHERE user_id = ? AND board_id IS NULL'
+  );
+  const updateNotes = database.prepare(
+    'UPDATE notes SET board_id = ? WHERE user_id = ? AND board_id IS NULL'
+  );
+
+  for (const { id: userId } of users) {
+    const boardId = ensureDefaultBoard(userId);
+    updateColumns.run([boardId, userId]);
+    updateNotes.run([boardId, userId]);
+  }
+
+  database.exec('CREATE INDEX IF NOT EXISTS idx_notes_board ON notes(board_id)');
+  database.exec(
+    'CREATE INDEX IF NOT EXISTS idx_kanban_columns_board ON kanban_columns(board_id, position)'
+  );
 }
 
 /**
@@ -630,7 +769,7 @@ function validateBackupStatement(statement: string): string | null {
   if (!sql) return null;
 
   const tableName =
-    '(?:"(users|folders|links|notes)"|`(users|folders|links|notes)`|\\[(users|folders|links|notes)\\]|(users|folders|links|notes))';
+    '(?:"(users|folders|links|boards|kanban_columns|notes)"|`(users|folders|links|boards|kanban_columns|notes)`|\\[(users|folders|links|boards|kanban_columns|notes)\\]|(users|folders|links|boards|kanban_columns|notes))';
   const table = (match: RegExpMatchArray): string =>
     match[1] || match[2] || match[3] || match[4];
 
@@ -701,6 +840,16 @@ export function importDatabaseSql(sql: string): void {
       throw new Error('The SQL backup has an incomplete folders table.');
     }
 
+    // `kanban_columns` is optional too, for the same reason.
+    if (createdTables.has('kanban_columns') !== droppedTables.has('kanban_columns')) {
+      throw new Error('The SQL backup has an incomplete kanban_columns table.');
+    }
+
+    // `boards` is optional too: older backups predate multiple boards.
+    if (createdTables.has('boards') !== droppedTables.has('boards')) {
+      throw new Error('The SQL backup has an incomplete boards table.');
+    }
+
     for (const table of [...BACKUP_TABLES].reverse()) {
       database.exec(`DELETE FROM ${quoteIdentifier(table)}`);
     }
@@ -726,6 +875,8 @@ export function importDatabaseSql(sql: string): void {
         'pinned',
         'position',
       ],
+      kanban_columns: ['id', 'user_id', 'name', 'position', 'created_at', 'updated_at'],
+      boards: ['id', 'user_id', 'name', 'position', 'created_at', 'updated_at'],
       notes: ['id', 'user_id', 'name', 'content', 'folder_id', 'created_at', 'updated_at'],
     };
     for (const table of BACKUP_TABLES) {
@@ -742,6 +893,8 @@ export function importDatabaseSql(sql: string): void {
       CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username);
       CREATE INDEX IF NOT EXISTS idx_folders_user_id ON folders(user_id);
       CREATE INDEX IF NOT EXISTS idx_folders_parent_id ON folders(parent_id);
+      CREATE INDEX IF NOT EXISTS idx_boards_user ON boards(user_id, position);
+      CREATE INDEX IF NOT EXISTS idx_kanban_columns_user ON kanban_columns(user_id, position);
       CREATE INDEX IF NOT EXISTS idx_links_user_id ON links(user_id);
       CREATE INDEX IF NOT EXISTS idx_links_user_order ON links(user_id, pinned, position);
       CREATE INDEX IF NOT EXISTS idx_notes_user_id ON notes(user_id);
@@ -762,6 +915,15 @@ export function importDatabaseSql(sql: string): void {
   } finally {
     database.exec('PRAGMA foreign_keys = ON');
   }
+
+  // A backup created before the kanban board existed recreates `notes` without
+  // `kanban_column_id`/`status`. Patch those columns (and their index) back in.
+  migrateNotesKanbanColumns();
+
+  // A backup created before multiple boards existed recreates `kanban_columns`
+  // and `notes` without `board_id`. Patch the column in and assign every user's
+  // columns/notes to a default board.
+  migrateBoards();
 }
 
 export function findUserByUsername(username: string): { id: string; username: string } | null {
@@ -799,6 +961,9 @@ export function registerUser(username: string, password: string): AuthResult {
   database
     .prepare('INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)')
     .run([id, trimmed, hash]);
+
+  // Every account starts with one board so the Board tab is immediately usable.
+  ensureDefaultBoard(id);
 
   return { ok: true, user: { id, username: trimmed } };
 }
@@ -1079,7 +1244,8 @@ export function deleteLink(userId: string, id: string): LinkDeleteResult {
 
 // ---- Note CRUD (all scoped to the owning user) ----
 
-const NOTE_COLUMNS = 'id, user_id, name, content, folder_id, created_at, updated_at';
+const NOTE_COLUMNS =
+  'id, user_id, name, content, folder_id, board_id, kanban_column_id, status, created_at, updated_at';
 
 /**
  * Ordering for the notes list: most recently edited first, with id as a stable
@@ -1087,8 +1253,10 @@ const NOTE_COLUMNS = 'id, user_id, name, content, folder_id, created_at, updated
  */
 const NOTE_ORDER = 'updated_at DESC, id DESC';
 
-/** Result of validating a note's title/body, shared by create and update. */
-type NoteFields = { ok: true; name: string; content: string } | { ok: false; error: string };
+/** Result of validating a note's title/body/status, shared by create and update. */
+type NoteFields =
+  | { ok: true; name: string; content: string; status: NoteStatus }
+  | { ok: false; error: string };
 
 /**
  * Validates and normalizes the user-supplied note fields.
@@ -1098,7 +1266,11 @@ type NoteFields = { ok: true; name: string; content: string } | { ok: false; err
  * database. Content is stored as-is (leading/trailing whitespace kept) because
  * notes are plain text and formatting matters to the author.
  */
-function validateNoteFields(input: { name?: unknown; content?: unknown }): NoteFields {
+function validateNoteFields(input: {
+  name?: unknown;
+  content?: unknown;
+  status?: unknown;
+}): NoteFields {
   const name = String(input?.name ?? '').trim();
   if (name === '') {
     return { ok: false, error: 'Note title is required.' };
@@ -1113,7 +1285,12 @@ function validateNoteFields(input: { name?: unknown; content?: unknown }): NoteF
     return { ok: false, error: 'Note content is too long.' };
   }
 
-  return { ok: true, name, content };
+  const rawStatus = input?.status === undefined || input?.status === null ? NOTE_STATUS_DEFAULT : String(input.status);
+  if (!NOTE_STATUSES.includes(rawStatus as NoteStatus)) {
+    return { ok: false, error: 'Invalid note status.' };
+  }
+
+  return { ok: true, name, content, status: rawStatus as NoteStatus };
 }
 
 /**
@@ -1132,6 +1309,44 @@ function resolveNoteFolderId(
     return { ok: false, error: folder.error };
   }
   return { ok: true, folderId: folder.folder.id };
+}
+
+/**
+ * Resolves a caller-supplied board + column placement to valid values.
+ *
+ * A note's column determines its board: when a column is given, the board is
+ * derived from that column (and must match an explicitly supplied board). With
+ * no column, the note lands in the given board's Backlog (or on no board at all
+ * when no board is given).
+ */
+function resolveNoteBoardAndColumn(
+  userId: string,
+  boardValue: unknown,
+  columnValue: unknown
+): { ok: true; boardId: string | null; columnId: string | null } | { ok: false; error: string } {
+  let boardId: string | null = null;
+  if (boardValue !== undefined && boardValue !== null && boardValue !== '') {
+    const board = getBoard(userId, String(boardValue));
+    if (!board.ok) {
+      return { ok: false, error: board.error };
+    }
+    boardId = board.board.id;
+  }
+
+  let columnId: string | null = null;
+  if (columnValue !== undefined && columnValue !== null && columnValue !== '') {
+    const column = getKanbanColumn(userId, String(columnValue));
+    if (!column.ok) {
+      return { ok: false, error: column.error };
+    }
+    columnId = column.column.id;
+    if (boardId !== null && column.column.board_id !== boardId) {
+      return { ok: false, error: 'Column does not belong to this board.' };
+    }
+    boardId = column.column.board_id;
+  }
+
+  return { ok: true, boardId, columnId };
 }
 
 export function listNotes(userId: string): NoteListResult {
@@ -1164,13 +1379,27 @@ export function createNote(userId: string, input: NoteCreateInput): NoteResult {
     return { ok: false, error: folderId.error };
   }
 
+  const placement = resolveNoteBoardAndColumn(userId, input?.board_id, input?.kanban_column_id);
+  if (!placement.ok) {
+    return { ok: false, error: placement.error };
+  }
+
   const database = getDb();
   const id = randomUUID();
   database
     .prepare(
-      'INSERT INTO notes (id, user_id, name, content, folder_id) VALUES (?, ?, ?, ?, ?)'
+      'INSERT INTO notes (id, user_id, name, content, folder_id, board_id, kanban_column_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     )
-    .run([id, userId, fields.name, fields.content, folderId.folderId]);
+    .run([
+      id,
+      userId,
+      fields.name,
+      fields.content,
+      folderId.folderId,
+      placement.boardId,
+      placement.columnId,
+      fields.status,
+    ]);
 
   return getNote(userId, id);
 }
@@ -1199,14 +1428,41 @@ export function updateNote(
     return { ok: false, error: folderId.error };
   }
 
+  // `board_id`/`kanban_column_id` are optional on update: omit either to keep
+  // the note's current placement, then validate the pair together.
+  const boardValue =
+    input?.board_id === undefined ? existing.note.board_id : input.board_id;
+  const columnValue =
+    input?.kanban_column_id === undefined
+      ? existing.note.kanban_column_id
+      : input.kanban_column_id;
+  const placement = resolveNoteBoardAndColumn(userId, boardValue, columnValue);
+  if (!placement.ok) {
+    return { ok: false, error: placement.error };
+  }
+
+  // `status` is optional on update: omit it to keep the current status.
+  const status =
+    input?.status === undefined ? existing.note.status : fields.status;
+
   const database = getDb();
   database
     .prepare(
       `UPDATE notes
-         SET name = ?, content = ?, folder_id = ?, updated_at = datetime('now')
+         SET name = ?, content = ?, folder_id = ?, board_id = ?, kanban_column_id = ?, status = ?,
+             updated_at = datetime('now')
        WHERE id = ? AND user_id = ?`
     )
-    .run([fields.name, fields.content, folderId.folderId, id, userId]);
+    .run([
+      fields.name,
+      fields.content,
+      folderId.folderId,
+      placement.boardId,
+      placement.columnId,
+      status,
+      id,
+      userId,
+    ]);
 
   return getNote(userId, id);
 }
@@ -1392,6 +1648,334 @@ export function deleteFolder(userId: string, id: string): FolderDeleteResult {
   const database = getDb();
   database.prepare('DELETE FROM folders WHERE id = ? AND user_id = ?').run([id, userId]);
   return { ok: true, id };
+}
+
+// ---- Board CRUD (all scoped to the owning user) ----
+
+const BOARD_COLUMNS = 'id, user_id, name, position, created_at, updated_at';
+
+/** Boards sort by position (lower first), then id for stability. */
+const BOARD_ORDER = 'position ASC, id ASC';
+
+/** Name of the board every user starts with (and the pre-boards migration). */
+const DEFAULT_BOARD_NAME = 'My Board';
+
+function validateBoardName(
+  name: unknown
+): { ok: true; name: string } | { ok: false; error: string } {
+  const trimmed = String(name ?? '').trim();
+  if (trimmed === '') {
+    return { ok: false, error: 'Board name is required.' };
+  }
+  if (trimmed.length > BOARD_NAME_MAX) {
+    return {
+      ok: false,
+      error: `Board name must be at most ${BOARD_NAME_MAX} characters.`,
+    };
+  }
+  return { ok: true, name: trimmed };
+}
+
+/** Next free position for a new board, keeping it last. */
+function nextBoardPosition(userId: string): number {
+  const database = getDb();
+  const row = database
+    .prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM boards WHERE user_id = ?')
+    .get([userId]) as unknown as { next: number };
+  return Number(row.next);
+}
+
+export function listBoards(userId: string): BoardListResult {
+  const database = getDb();
+  const rows = database
+    .prepare(`SELECT ${BOARD_COLUMNS} FROM boards WHERE user_id = ? ORDER BY ${BOARD_ORDER}`)
+    .all([userId]) as unknown as Board[];
+  return { ok: true, boards: rows };
+}
+
+export function getBoard(userId: string, id: string): BoardResult {
+  const database = getDb();
+  const row = database
+    .prepare(`SELECT ${BOARD_COLUMNS} FROM boards WHERE id = ? AND user_id = ?`)
+    .get([id, userId]) as unknown as Board | null;
+  if (!row) {
+    return { ok: false, error: 'Board not found.' };
+  }
+  return { ok: true, board: row };
+}
+
+export function createBoard(userId: string, input: BoardCreateInput): BoardResult {
+  const validated = validateBoardName(input?.name);
+  if (!validated.ok) {
+    return { ok: false, error: validated.error };
+  }
+
+  const database = getDb();
+  const id = randomUUID();
+  database
+    .prepare('INSERT INTO boards (id, user_id, name, position) VALUES (?, ?, ?, ?)')
+    .run([id, userId, validated.name, nextBoardPosition(userId)]);
+
+  return getBoard(userId, id);
+}
+
+export function renameBoard(
+  userId: string,
+  id: string,
+  input: BoardUpdateInput
+): BoardResult {
+  const existing = getBoard(userId, id);
+  if (!existing.ok) {
+    return existing;
+  }
+  const validated = validateBoardName(input?.name);
+  if (!validated.ok) {
+    return { ok: false, error: validated.error };
+  }
+
+  const database = getDb();
+  database
+    .prepare(
+      "UPDATE boards SET name = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?"
+    )
+    .run([validated.name, id, userId]);
+
+  return getBoard(userId, id);
+}
+
+/**
+ * Deletes a board. Its columns are removed with it (ON DELETE CASCADE); its
+ * notes are simply detached from the board (ON DELETE SET NULL), never deleted.
+ */
+export function deleteBoard(userId: string, id: string): BoardDeleteResult {
+  const existing = getBoard(userId, id);
+  if (!existing.ok) {
+    return { ok: false, error: existing.error };
+  }
+
+  const database = getDb();
+  database.prepare('DELETE FROM boards WHERE id = ? AND user_id = ?').run([id, userId]);
+  return { ok: true, id };
+}
+
+/**
+ * Persists the manual order of a user's boards. `orderedIds` must list every
+ * board the user owns, exactly once, in the new order.
+ */
+export function reorderBoards(
+  userId: string,
+  orderedIds: string[]
+): BoardReorderResult {
+  const database = getDb();
+
+  const owned = database
+    .prepare('SELECT id FROM boards WHERE user_id = ?')
+    .all([userId]) as unknown as Array<{ id: string }>;
+  const ownedIds = new Set(owned.map((r) => r.id));
+
+  if (orderedIds.length !== ownedIds.size) {
+    return { ok: false, error: 'Order does not match the number of stored boards.' };
+  }
+  const seen = new Set<string>();
+  for (const id of orderedIds) {
+    if (!ownedIds.has(id) || seen.has(id)) {
+      return { ok: false, error: 'Order contains an unknown or duplicate board.' };
+    }
+    seen.add(id);
+  }
+
+  database.exec('BEGIN TRANSACTION');
+  try {
+    const statement = database.prepare(
+      'UPDATE boards SET position = ? WHERE id = ? AND user_id = ?'
+    );
+    orderedIds.forEach((id, index) => statement.run([index, id, userId]));
+    database.exec('COMMIT');
+  } catch (err) {
+    database.exec('ROLLBACK');
+    return { ok: false, error: `Could not save the new order: ${String(err)}` };
+  }
+
+  return listBoards(userId);
+}
+
+/** Ensures a user has at least one board; returns its id (creating if needed). */
+function ensureDefaultBoard(userId: string): string {
+  const database = getDb();
+  const existing = database
+    .prepare('SELECT id FROM boards WHERE user_id = ? ORDER BY position ASC, id ASC LIMIT 1')
+    .get([userId]) as unknown as { id: string } | undefined;
+  if (existing) return String(existing.id);
+
+  const id = randomUUID();
+  database
+    .prepare('INSERT INTO boards (id, user_id, name, position) VALUES (?, ?, ?, ?)')
+    .run([id, userId, DEFAULT_BOARD_NAME, 0]);
+  return id;
+}
+
+// ---- Kanban column CRUD (all scoped to the owning user + board) ----
+
+const KANBAN_COLUMN_COLUMNS = 'id, user_id, board_id, name, position, created_at, updated_at';
+
+/** Columns sort by position (lower first), then id for stability. */
+const KANBAN_COLUMN_ORDER = 'position ASC, id ASC';
+
+function validateKanbanColumnName(
+  name: unknown
+): { ok: true; name: string } | { ok: false; error: string } {
+  const trimmed = String(name ?? '').trim();
+  if (trimmed === '') {
+    return { ok: false, error: 'Column name is required.' };
+  }
+  if (trimmed.length > KANBAN_COLUMN_NAME_MAX) {
+    return {
+      ok: false,
+      error: `Column name must be at most ${KANBAN_COLUMN_NAME_MAX} characters.`,
+    };
+  }
+  return { ok: true, name: trimmed };
+}
+
+export function listKanbanColumns(userId: string, boardId: string): KanbanColumnListResult {
+  const database = getDb();
+  const rows = database
+    .prepare(
+      `SELECT ${KANBAN_COLUMN_COLUMNS} FROM kanban_columns WHERE user_id = ? AND board_id = ? ORDER BY ${KANBAN_COLUMN_ORDER}`
+    )
+    .all([userId, boardId]) as unknown as KanbanColumn[];
+  return { ok: true, columns: rows };
+}
+
+export function getKanbanColumn(userId: string, id: string): KanbanColumnResult {
+  const database = getDb();
+  const row = database
+    .prepare(`SELECT ${KANBAN_COLUMN_COLUMNS} FROM kanban_columns WHERE id = ? AND user_id = ?`)
+    .get([id, userId]) as unknown as KanbanColumn | null;
+  if (!row) {
+    return { ok: false, error: 'Column not found.' };
+  }
+  return { ok: true, column: row };
+}
+
+/** Next free position for a new column, keeping it at the far right. */
+function nextKanbanColumnPosition(userId: string, boardId: string): number {
+  const database = getDb();
+  const row = database
+    .prepare(
+      'SELECT COALESCE(MAX(position), -1) + 1 AS next FROM kanban_columns WHERE user_id = ? AND board_id = ?'
+    )
+    .get([userId, boardId]) as unknown as { next: number };
+  return Number(row.next);
+}
+
+export function createKanbanColumn(
+  userId: string,
+  input: KanbanColumnCreateInput
+): KanbanColumnResult {
+  const validated = validateKanbanColumnName(input?.name);
+  if (!validated.ok) {
+    return { ok: false, error: validated.error };
+  }
+
+  // The board must exist and belong to the user.
+  const board = getBoard(userId, input?.board_id);
+  if (!board.ok) {
+    return { ok: false, error: board.error };
+  }
+
+  const database = getDb();
+  const id = randomUUID();
+  database
+    .prepare(
+      'INSERT INTO kanban_columns (id, user_id, board_id, name, position) VALUES (?, ?, ?, ?, ?)'
+    )
+    .run([id, userId, board.board.id, validated.name, nextKanbanColumnPosition(userId, board.board.id)]);
+
+  return getKanbanColumn(userId, id);
+}
+
+export function renameKanbanColumn(
+  userId: string,
+  id: string,
+  input: KanbanColumnUpdateInput
+): KanbanColumnResult {
+  const existing = getKanbanColumn(userId, id);
+  if (!existing.ok) {
+    return existing;
+  }
+  const validated = validateKanbanColumnName(input?.name);
+  if (!validated.ok) {
+    return { ok: false, error: validated.error };
+  }
+
+  const database = getDb();
+  database
+    .prepare(
+      "UPDATE kanban_columns SET name = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?"
+    )
+    .run([validated.name, id, userId]);
+
+  return getKanbanColumn(userId, id);
+}
+
+/**
+ * Deletes a kanban column. Its notes are moved back to the Backlog
+ * (ON DELETE SET NULL), never deleted.
+ */
+export function deleteKanbanColumn(userId: string, id: string): KanbanColumnDeleteResult {
+  const existing = getKanbanColumn(userId, id);
+  if (!existing.ok) {
+    return { ok: false, error: existing.error };
+  }
+
+  const database = getDb();
+  database.prepare('DELETE FROM kanban_columns WHERE id = ? AND user_id = ?').run([id, userId]);
+  return { ok: true, id };
+}
+
+/**
+ * Persists a drag-and-drop order for a board's columns.
+ *
+ * `orderedIds` must list every column on the board, exactly once, in the new
+ * left-to-right order. The whole update runs in one transaction.
+ */
+export function reorderKanbanColumns(
+  userId: string,
+  boardId: string,
+  orderedIds: string[]
+): KanbanColumnReorderResult {
+  const database = getDb();
+
+  const owned = database
+    .prepare('SELECT id FROM kanban_columns WHERE user_id = ? AND board_id = ?')
+    .all([userId, boardId]) as unknown as Array<{ id: string }>;
+  const ownedIds = new Set(owned.map((r) => r.id));
+
+  if (orderedIds.length !== ownedIds.size) {
+    return { ok: false, error: 'Order does not match the number of stored columns.' };
+  }
+  const seen = new Set<string>();
+  for (const id of orderedIds) {
+    if (!ownedIds.has(id) || seen.has(id)) {
+      return { ok: false, error: 'Order contains an unknown or duplicate column.' };
+    }
+    seen.add(id);
+  }
+
+  database.exec('BEGIN TRANSACTION');
+  try {
+    const statement = database.prepare(
+      'UPDATE kanban_columns SET position = ? WHERE id = ? AND user_id = ?'
+    );
+    orderedIds.forEach((id, index) => statement.run([index, id, userId]));
+    database.exec('COMMIT');
+  } catch (err) {
+    database.exec('ROLLBACK');
+    return { ok: false, error: `Could not save the new order: ${String(err)}` };
+  }
+
+  return listKanbanColumns(userId, boardId);
 }
 
 // ---- AI conversations & messages ----

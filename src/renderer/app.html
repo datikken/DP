@@ -47,6 +47,15 @@
               Notes
             </button>
             <button
+              id="mode-kanban"
+              type="button"
+              data-mode="kanban"
+              aria-pressed="false"
+              class="mode-tab flex-1 rounded-lg px-3 py-1.5 text-sm font-semibold text-slate-400 transition hover:text-slate-200"
+            >
+              Board
+            </button>
+            <button
               id="mode-ai"
               type="button"
               data-mode="ai"
@@ -229,7 +238,21 @@
         </header>
 
         <main class="flex min-h-0 flex-1 flex-col p-6">
-          <p id="message" class="mb-4 min-h-[20px] text-sm"></p>
+          <div id="message" class="mb-4 flex min-h-[20px] items-center gap-2 text-sm">
+            <span id="message-text" class="min-w-0 flex-1 break-words"></span>
+            <button
+              id="message-close"
+              type="button"
+              aria-label="Dismiss message"
+              title="Dismiss"
+              class="hidden shrink-0 rounded-md p-1 leading-none opacity-70 transition hover:bg-base-600 hover:opacity-100"
+            >
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 6 6 18"></path>
+                <path d="m6 6 12 12"></path>
+              </svg>
+            </button>
+          </div>
 
           <!-- ============ LINKS VIEW ============ -->
           <section id="links-view" class="flex min-h-0 flex-1 flex-col">
@@ -390,6 +413,22 @@
                       title="Move note to folder"
                       class="max-w-[240px] rounded-md border border-base-600 bg-base-800 px-2 py-1 text-xs text-slate-200 outline-none transition focus:border-brand"
                     ></select>
+                    <span
+                      id="note-detail-status-wrap"
+                      class="flex items-center gap-1"
+                    >
+                      <span class="h-2 w-2 rounded-full bg-slate-500" id="note-detail-status-dot"></span>
+                      <select
+                        id="note-detail-status"
+                        aria-label="Note status"
+                        title="Note status"
+                        class="rounded-md border border-base-600 bg-base-800 px-2 py-1 text-xs text-slate-200 outline-none transition focus:border-brand"
+                      >
+                        <option value="active">Active</option>
+                        <option value="done">Done</option>
+                        <option value="archived">Archived</option>
+                      </select>
+                    </span>
                   </div>
                 </div>
                 <div class="flex shrink-0 gap-2">
@@ -462,6 +501,18 @@
                 id="note-preview"
                 class="hidden min-h-0 flex-1 overflow-y-auto break-words rounded-xl border border-base-600 bg-base-800 p-5 text-sm leading-relaxed text-slate-200"
               ></div>
+            </div>
+          </section>
+
+          <!-- ============ KANBAN VIEW ============ -->
+          <section id="kanban-view" class="hidden min-h-0 flex-1 flex-col">
+            <div id="kanban-board-bar" class="mb-2 flex items-center gap-2">
+              <!-- board chips rendered by app.ts -->
+            </div>
+            <div id="kanban-scroll" class="min-h-0 flex-1 overflow-x-auto overflow-y-hidden">
+              <div id="kanban-board" class="flex h-full items-start gap-3 p-1">
+                <!-- columns rendered by app.ts -->
+              </div>
             </div>
           </section>
 
@@ -812,6 +863,20 @@
             ></select>
           </div>
 
+          <div>
+            <label for="note-status" class="mb-1 block text-xs font-semibold text-slate-400">
+              Status
+            </label>
+            <select
+              id="note-status"
+              class="w-full rounded-lg border border-base-600 bg-base-700 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-brand"
+            >
+              <option value="active">Active</option>
+              <option value="done">Done</option>
+              <option value="archived">Archived</option>
+            </select>
+          </div>
+
           <p id="note-form-error" class="min-h-[18px] text-sm text-red-400"></p>
 
           <div class="flex justify-end gap-3">
@@ -924,6 +989,98 @@
             </button>
             <button
               id="folder-save-btn"
+              type="submit"
+              class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-dark"
+            >
+              Save
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- ============ Board modal ============ -->
+    <div
+      id="board-modal"
+      class="fixed inset-0 z-50 hidden items-center justify-center bg-black/60 p-4"
+    >
+      <div class="w-full max-w-sm rounded-2xl border border-base-600 bg-base-800 p-6 shadow-2xl">
+        <h2 id="board-modal-title" class="mb-4 text-lg font-bold text-slate-100">New Board</h2>
+        <form id="board-form" class="space-y-3">
+          <input type="hidden" id="board-id" />
+          <input type="hidden" id="board-action" />
+
+          <div>
+            <label for="board-name" class="mb-1 block text-xs font-semibold text-slate-400">
+              Name *
+            </label>
+            <input
+              id="board-name"
+              type="text"
+              maxlength="100"
+              placeholder="e.g. Work"
+              class="w-full rounded-lg border border-base-600 bg-base-700 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-brand"
+            />
+          </div>
+
+          <p id="board-form-error" class="min-h-[18px] text-sm text-red-400"></p>
+
+          <div class="flex justify-end gap-3">
+            <button
+              id="board-cancel-btn"
+              type="button"
+              class="rounded-lg bg-base-600 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-base-700"
+            >
+              Cancel
+            </button>
+            <button
+              id="board-save-btn"
+              type="submit"
+              class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-dark"
+            >
+              Save
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- ============ Kanban column modal ============ -->
+    <div
+      id="kanban-column-modal"
+      class="fixed inset-0 z-50 hidden items-center justify-center bg-black/60 p-4"
+    >
+      <div class="w-full max-w-sm rounded-2xl border border-base-600 bg-base-800 p-6 shadow-2xl">
+        <h2 id="kanban-column-modal-title" class="mb-4 text-lg font-bold text-slate-100">New Column</h2>
+        <form id="kanban-column-form" class="space-y-3">
+          <input type="hidden" id="kanban-column-id" />
+          <input type="hidden" id="kanban-column-action" />
+
+          <div>
+            <label for="kanban-column-name" class="mb-1 block text-xs font-semibold text-slate-400">
+              Name *
+            </label>
+            <input
+              id="kanban-column-name"
+              type="text"
+              maxlength="100"
+              placeholder="e.g. To Do"
+              class="w-full rounded-lg border border-base-600 bg-base-700 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-brand"
+            />
+          </div>
+
+          <p id="kanban-column-form-error" class="min-h-[18px] text-sm text-red-400"></p>
+
+          <div class="flex justify-end gap-3">
+            <button
+              id="kanban-column-cancel-btn"
+              type="button"
+              class="rounded-lg bg-base-600 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-base-700"
+            >
+              Cancel
+            </button>
+            <button
+              id="kanban-column-save-btn"
               type="submit"
               class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-dark"
             >

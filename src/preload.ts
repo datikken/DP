@@ -7,10 +7,22 @@ import type {
   AiSendResult,
   AiSettings,
   AuthResult,
+  BoardCreateInput,
+  BoardDeleteResult,
+  BoardListResult,
+  BoardReorderResult,
+  BoardResult,
+  BoardUpdateInput,
   DatabaseBackupResult,
   FolderDeleteResult,
   FolderListResult,
   FolderResult,
+  KanbanColumnCreateInput,
+  KanbanColumnDeleteResult,
+  KanbanColumnListResult,
+  KanbanColumnReorderResult,
+  KanbanColumnResult,
+  KanbanColumnUpdateInput,
   LinkCheckResult,
   LinkCreateInput,
   LinkDeleteResult,
@@ -87,6 +99,31 @@ const foldersApi = {
     ipcRenderer.invoke('folder:delete', { id }),
 };
 
+const boardsApi = {
+  list: (): Promise<BoardListResult> => ipcRenderer.invoke('board:list'),
+  create: (input: BoardCreateInput): Promise<BoardResult> =>
+    ipcRenderer.invoke('board:create', { input }),
+  rename: (id: string, input: BoardUpdateInput): Promise<BoardResult> =>
+    ipcRenderer.invoke('board:rename', { id, input }),
+  remove: (id: string): Promise<BoardDeleteResult> =>
+    ipcRenderer.invoke('board:delete', { id }),
+  reorder: (orderedIds: string[]): Promise<BoardReorderResult> =>
+    ipcRenderer.invoke('board:reorder', { orderedIds }),
+};
+
+const kanbanApi = {
+  list: (boardId: string): Promise<KanbanColumnListResult> =>
+    ipcRenderer.invoke('kanban:list', { boardId }),
+  create: (input: KanbanColumnCreateInput): Promise<KanbanColumnResult> =>
+    ipcRenderer.invoke('kanban:create', { input }),
+  rename: (id: string, input: KanbanColumnUpdateInput): Promise<KanbanColumnResult> =>
+    ipcRenderer.invoke('kanban:rename', { id, input }),
+  remove: (id: string): Promise<KanbanColumnDeleteResult> =>
+    ipcRenderer.invoke('kanban:delete', { id }),
+  reorder: (boardId: string, orderedIds: string[]): Promise<KanbanColumnReorderResult> =>
+    ipcRenderer.invoke('kanban:reorder', { boardId, orderedIds }),
+};
+
 const settingsApi = {
   exportSql: (): Promise<DatabaseBackupResult> => ipcRenderer.invoke('settings:exportSql'),
   importSql: (): Promise<DatabaseBackupResult> => ipcRenderer.invoke('settings:importSql'),
@@ -141,6 +178,8 @@ contextBridge.exposeInMainWorld('auth', authApi);
 contextBridge.exposeInMainWorld('links', linksApi);
 contextBridge.exposeInMainWorld('notes', notesApi);
 contextBridge.exposeInMainWorld('folders', foldersApi);
+contextBridge.exposeInMainWorld('boards', boardsApi);
+contextBridge.exposeInMainWorld('kanban', kanbanApi);
 contextBridge.exposeInMainWorld('settings', settingsApi);
 contextBridge.exposeInMainWorld('ai', aiApi);
 contextBridge.exposeInMainWorld('app', appApi);
@@ -149,6 +188,8 @@ export type AuthApi = typeof authApi;
 export type LinksApi = typeof linksApi;
 export type NotesApi = typeof notesApi;
 export type FoldersApi = typeof foldersApi;
+export type BoardsApi = typeof boardsApi;
+export type KanbanApi = typeof kanbanApi;
 export type SettingsApi = typeof settingsApi;
 export type AiApi = typeof aiApi;
 export type AppApi = typeof appApi;

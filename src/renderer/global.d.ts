@@ -6,10 +6,22 @@ import type {
   AiSendResult,
   AiSettings,
   AuthResult,
+  BoardCreateInput,
+  BoardDeleteResult,
+  BoardListResult,
+  BoardReorderResult,
+  BoardResult,
+  BoardUpdateInput,
   DatabaseBackupResult,
   FolderDeleteResult,
   FolderListResult,
   FolderResult,
+  KanbanColumnCreateInput,
+  KanbanColumnDeleteResult,
+  KanbanColumnListResult,
+  KanbanColumnReorderResult,
+  KanbanColumnResult,
+  KanbanColumnUpdateInput,
   LinkCheckResult,
   LinkCreateInput,
   LinkDeleteResult,
@@ -58,6 +70,20 @@ declare global {
       rename: (id: string, name: string) => Promise<FolderResult>;
       move: (id: string, parentId: string | null) => Promise<FolderResult>;
       remove: (id: string) => Promise<FolderDeleteResult>;
+    };
+    boards: {
+      list: () => Promise<BoardListResult>;
+      create: (input: BoardCreateInput) => Promise<BoardResult>;
+      rename: (id: string, input: BoardUpdateInput) => Promise<BoardResult>;
+      remove: (id: string) => Promise<BoardDeleteResult>;
+      reorder: (orderedIds: string[]) => Promise<BoardReorderResult>;
+    };
+    kanban: {
+      list: (boardId: string) => Promise<KanbanColumnListResult>;
+      create: (input: KanbanColumnCreateInput) => Promise<KanbanColumnResult>;
+      rename: (id: string, input: KanbanColumnUpdateInput) => Promise<KanbanColumnResult>;
+      remove: (id: string) => Promise<KanbanColumnDeleteResult>;
+      reorder: (boardId: string, orderedIds: string[]) => Promise<KanbanColumnReorderResult>;
     };
     settings: {
       exportSql: () => Promise<DatabaseBackupResult>;

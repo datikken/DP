@@ -29,6 +29,16 @@ import {
   renameFolder,
   moveFolder,
   deleteFolder,
+  listBoards,
+  createBoard,
+  renameBoard,
+  deleteBoard,
+  reorderBoards,
+  listKanbanColumns,
+  createKanbanColumn,
+  renameKanbanColumn,
+  deleteKanbanColumn,
+  reorderKanbanColumns,
   listConversations,
   getConversation,
   createConversation,
@@ -55,6 +65,10 @@ import type {
   AiEvent,
   AiMessage,
   AuthResult,
+  BoardCreateInput,
+  BoardUpdateInput,
+  KanbanColumnCreateInput,
+  KanbanColumnUpdateInput,
   LinkCreateInput,
   LinkCheckResult,
   LinkUpdateInput,
@@ -606,6 +620,114 @@ ipcMain.handle('folder:delete', (_event, { id }: { id: string }) => {
   }
   return deleteFolder(userId, id);
 });
+
+// ---- IPC handlers for board CRUD ----
+
+ipcMain.handle('board:list', () => {
+  const userId = requireUser();
+  if (userId === null) {
+    return { ok: false, error: 'Not authenticated.' };
+  }
+  return listBoards(userId);
+});
+
+ipcMain.handle(
+  'board:create',
+  (_event, { input }: { input: BoardCreateInput }) => {
+    const userId = requireUser();
+    if (userId === null) {
+      return { ok: false, error: 'Not authenticated.' };
+    }
+    return createBoard(userId, input);
+  }
+);
+
+ipcMain.handle(
+  'board:rename',
+  (_event, { id, input }: { id: string; input: BoardUpdateInput }) => {
+    const userId = requireUser();
+    if (userId === null) {
+      return { ok: false, error: 'Not authenticated.' };
+    }
+    return renameBoard(userId, id, input);
+  }
+);
+
+ipcMain.handle('board:delete', (_event, { id }: { id: string }) => {
+  const userId = requireUser();
+  if (userId === null) {
+    return { ok: false, error: 'Not authenticated.' };
+  }
+  return deleteBoard(userId, id);
+});
+
+ipcMain.handle(
+  'board:reorder',
+  (_event, { orderedIds }: { orderedIds: string[] }) => {
+    const userId = requireUser();
+    if (userId === null) {
+      return { ok: false, error: 'Not authenticated.' };
+    }
+    if (!Array.isArray(orderedIds)) {
+      return { ok: false, error: 'Invalid order.' };
+    }
+    return reorderBoards(userId, orderedIds);
+  }
+);
+
+// ---- IPC handlers for kanban column CRUD ----
+
+ipcMain.handle('kanban:list', (_event, { boardId }: { boardId: string }) => {
+  const userId = requireUser();
+  if (userId === null) {
+    return { ok: false, error: 'Not authenticated.' };
+  }
+  return listKanbanColumns(userId, boardId);
+});
+
+ipcMain.handle(
+  'kanban:create',
+  (_event, { input }: { input: KanbanColumnCreateInput }) => {
+    const userId = requireUser();
+    if (userId === null) {
+      return { ok: false, error: 'Not authenticated.' };
+    }
+    return createKanbanColumn(userId, input);
+  }
+);
+
+ipcMain.handle(
+  'kanban:rename',
+  (_event, { id, input }: { id: string; input: KanbanColumnUpdateInput }) => {
+    const userId = requireUser();
+    if (userId === null) {
+      return { ok: false, error: 'Not authenticated.' };
+    }
+    return renameKanbanColumn(userId, id, input);
+  }
+);
+
+ipcMain.handle('kanban:delete', (_event, { id }: { id: string }) => {
+  const userId = requireUser();
+  if (userId === null) {
+    return { ok: false, error: 'Not authenticated.' };
+  }
+  return deleteKanbanColumn(userId, id);
+});
+
+ipcMain.handle(
+  'kanban:reorder',
+  (_event, { boardId, orderedIds }: { boardId: string; orderedIds: string[] }) => {
+    const userId = requireUser();
+    if (userId === null) {
+      return { ok: false, error: 'Not authenticated.' };
+    }
+    if (!Array.isArray(orderedIds)) {
+      return { ok: false, error: 'Invalid order.' };
+    }
+    return reorderKanbanColumns(userId, boardId, orderedIds);
+  }
+);
 
 // ---- IPC handlers for the AI feature ----
 
