@@ -12,4 +12,14 @@ for (const file of fs.readdirSync(srcDir)) {
   }
 }
 
-console.log('Copied HTML files to dist/renderer');
+// Copy the bundled fonts so the renderer can resolve them relative to styles.css.
+const fontsDir = path.join(srcDir, 'fonts');
+if (fs.existsSync(fontsDir)) {
+  const fontsOutDir = path.join(outDir, 'fonts');
+  fs.mkdirSync(fontsOutDir, { recursive: true });
+  for (const file of fs.readdirSync(fontsDir)) {
+    fs.copyFileSync(path.join(fontsDir, file), path.join(fontsOutDir, file));
+  }
+}
+
+console.log('Copied HTML files and fonts to dist/renderer');

@@ -78,9 +78,9 @@ function ringAlpha(
 export function createTrayIcon(): Electron.NativeImage {
   const rgba = Buffer.alloc(SIZE * SIZE * 4);
 
-  const r = 0x6c;
-  const g = 0x5c;
-  const b = 0xe7;
+  const r = 0x82;
+  const g = 0xfb;
+  const b = 0x9c;
 
   const ringRadius = 6;
   const ringThickness = 3.5;

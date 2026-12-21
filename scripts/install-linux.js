@@ -47,10 +47,25 @@ if (appImages.length === 0) {
 const latest = path.join(releaseDir, appImages[0].file);
 log(`using ${appImages[0].file}`);
 
-// 2. Install the binary.
+// 2. Install the binary atomically (copy to a temp file, then rename).
+//    rename() swaps the directory entry without opening the destination for
+//    write, so it succeeds even while the current binary is running — this
+//    avoids the ETXTBSY "text file is busy" error. The running instance keeps
+//    the old inode and the next launch uses the new binary.
 fs.mkdirSync(path.dirname(binPath), { recursive: true });
-fs.copyFileSync(latest, binPath);
-fs.chmodSync(binPath, 0o755);
+const tmpPath = `${binPath}.tmp-${process.pid}`;
+try {
+  fs.copyFileSync(latest, tmpPath);
+  fs.chmodSync(tmpPath, 0o755);
+  fs.renameSync(tmpPath, binPath);
+} catch (err) {
+  try {
+    fs.unlinkSync(tmpPath);
+  } catch {
+    // Best effort cleanup; the original error is what matters.
+  }
+  throw err;
+}
 log(`installed -> ${binPath}`);
 
 // 3. Install the icon (256x256, from build/icon.png).

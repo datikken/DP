@@ -427,6 +427,15 @@ function statusColorClasses(status: number | null): string {
   return 'bg-base-600 ring-base-600';
 }
 
+/** Text colour for the status circle's HTTP-code label (black on light
+ *  green/yellow backgrounds, white on red/dark ones). */
+function statusLabelTextClass(status: number | null): string {
+  if (status === null) return 'text-white/90';
+  if (status >= 200 && status < 300) return 'text-black'; // green
+  if (status >= 300 && status < 400) return 'text-black'; // yellow
+  return 'text-white/90'; // red / dark
+}
+
 function statusBadge(status: number | null): HTMLSpanElement {
   const span = document.createElement('span');
   let cls = 'inline-block rounded-full px-2 py-0.5 text-xs font-semibold ';
@@ -455,7 +464,7 @@ function updateModeTab(tab: HTMLButtonElement): void {
   tab.setAttribute('aria-pressed', String(isActive));
   tab.className =
     'mode-tab flex-1 rounded-lg px-3 py-1.5 text-sm font-semibold transition ' +
-    (isActive ? 'bg-brand text-white' : 'text-slate-400 hover:text-slate-200');
+    (isActive ? 'bg-brand text-black' : 'text-slate-400 hover:text-slate-200');
 }
 
 /** Toggles `hidden` plus an optional layout class used only when visible. */
@@ -773,7 +782,7 @@ function makeStatusCircle(link: Link): HTMLButtonElement {
     btn.appendChild(spinner);
   } else if (link.http_status !== null) {
     const label = document.createElement('span');
-    label.className = 'text-[9px] font-bold text-white/90';
+    label.className = `text-[9px] font-bold ${statusLabelTextClass(link.http_status)}`;
     label.textContent = String(link.http_status);
     btn.appendChild(label);
   }
@@ -1472,11 +1481,11 @@ function renderNoteMode(): void {
   setShown(noteFormatBar, editing, 'flex');
 
   const activeTab =
-    'rounded-md px-2.5 py-1 text-xs font-semibold transition bg-brand text-white';
+    'rounded-md px-2.5 py-1 text-xs font-semibold transition bg-brand text-black';
   const idleTab =
     'rounded-md px-2.5 py-1 text-xs font-semibold transition text-slate-400 hover:text-slate-200';
   noteModeEdit.className =
-    'rounded-md px-2.5 py-1 text-xs font-semibold text-white transition bg-brand hover:bg-brand-dark';
+    'rounded-md px-2.5 py-1 text-xs font-semibold text-black transition bg-brand hover:bg-brand-dark';
   noteModeEdit.textContent = 'Save';
   noteModeEdit.title = 'Save note';
   noteModePreview.className = editing ? idleTab : activeTab;
@@ -1760,7 +1769,7 @@ function makePreviewTaskRow(line: string, lineIndex: number): HTMLElement {
   const box = document.createElement('input');
   box.type = 'checkbox';
   box.checked = checked;
-  box.className = 'h-4 w-4 accent-[#6c5ce7]';
+  box.className = 'h-4 w-4 accent-[#82FB9C]';
   const text = document.createElement('span');
   text.className = checked ? 'text-slate-500 line-through' : 'text-slate-200';
   appendInlineMarkdown(text, taskText);
@@ -2850,7 +2859,7 @@ function makeBoardChip(board: Board): HTMLElement {
   const active = board.id === activeBoardId;
   chip.className =
     'group flex shrink-0 cursor-pointer select-none items-center gap-1 rounded-lg px-3 py-1.5 text-sm font-semibold transition ' +
-    (active ? 'bg-brand text-white' : 'bg-base-700 text-slate-300 hover:bg-base-600');
+    (active ? 'bg-brand text-black' : 'bg-base-700 text-slate-300 hover:bg-base-600');
 
   const name = document.createElement('span');
   name.className = 'max-w-[180px] truncate';
@@ -3275,7 +3284,7 @@ function renderAiSettings(): void {
     const active = chip.dataset.model === aiSettings.model;
     chip.className =
       'ai-model-chip rounded-lg px-3 py-1.5 text-sm font-semibold transition ' +
-      (active ? 'bg-brand text-white' : 'text-slate-400 hover:text-slate-200');
+      (active ? 'bg-brand text-black' : 'text-slate-400 hover:text-slate-200');
   }
   aiReadonly.checked = aiSettings.readOnly;
   aiTemperature.value = String(aiSettings.temperature);
@@ -3439,7 +3448,7 @@ function makeUserBubble(content: string): HTMLElement {
   if (parsed.text !== '') {
     const bubble = document.createElement('div');
     bubble.className =
-      'max-w-[80%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-brand px-4 py-2 text-sm text-white';
+      'max-w-[80%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-brand px-4 py-2 text-sm text-black';
     bubble.textContent = parsed.text;
     wrap.appendChild(bubble);
   }

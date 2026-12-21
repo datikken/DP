@@ -13,9 +13,9 @@ const zlib = require('zlib');
  * Usage: node scripts/make-android-icons.js
  */
 
-const BRAND_TOP = { r: 0x6c, g: 0x5c, b: 0xe7 };
-const BRAND_BOTTOM = { r: 0x4b, g: 0x3f, b: 0xa8 };
-const WHITE = { r: 0xff, g: 0xff, b: 0xff };
+const BRAND_TOP = { r: 0x82, g: 0xfb, b: 0x9c };
+const BRAND_BOTTOM = { r: 0x4f, g: 0xe8, b: 0x8f };
+const FOREGROUND = { r: 0x0b, g: 0x0c, b: 0x16 };
 
 // density bucket -> icon size in px (48dp base)
 const DENSITIES = [
@@ -67,7 +67,7 @@ function drawLetter(size, buf) {
 
   // ===== "D" =====
   const dX = 0.34 * s;
-  fill(s, buf, rectUnionSdf(dX, mid, hs, vHalf, hs), WHITE); // stem
+  fill(s, buf, rectUnionSdf(dX, mid, hs, vHalf, hs), FOREGROUND); // stem
   // bowl: rounded-rect ring, drawn only on the right of the stem
   const dRingHw = 0.13 * s;
   const dRingR = Math.min(vHalf, dRingHw);
@@ -75,11 +75,11 @@ function drawLetter(size, buf) {
     if (px < dX - hs) return 1;
     const outer = rectUnionSdf(dX, mid, dRingHw, vHalf, dRingR)(px, py);
     return Math.abs(outer) - hs; // hollow ring
-  }, WHITE);
+  }, FOREGROUND);
 
   // ===== "P" =====
   const pX = 0.60 * s;
-  fill(s, buf, rectUnionSdf(pX, mid, hs, vHalf, hs), WHITE); // stem
+  fill(s, buf, rectUnionSdf(pX, mid, hs, vHalf, hs), FOREGROUND); // stem
   const pTop = top;
   const pBottom = top + (bottom - top) * 0.62;
   const pMid = (pTop + pBottom) / 2;
@@ -90,7 +90,7 @@ function drawLetter(size, buf) {
     if (px < pX - hs) return 1;
     const outer = rectUnionSdf(pX, pMid, pRingHw, pVHalf, pRingR)(px, py);
     return Math.abs(outer) - hs;
-  }, WHITE);
+  }, FOREGROUND);
 }
 
 function buildIcon(size, round) {

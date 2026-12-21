@@ -17,7 +17,7 @@ const eyeClosed = document.getElementById('eye-closed') as HTMLElement;
 
 const ACTIVE_TAB = [
   'flex-1', 'rounded-lg', 'bg-brand', 'px-3', 'py-2', 'text-sm',
-  'font-semibold', 'text-white', 'transition',
+  'font-semibold', 'text-black', 'transition',
 ];
 const INACTIVE_TAB = [
   'flex-1', 'rounded-lg', 'px-3', 'py-2', 'text-sm',

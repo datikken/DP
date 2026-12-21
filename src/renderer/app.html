@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: https: http:; connect-src 'self' https: http:;"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; img-src 'self' data: https: http:; connect-src 'self' https: http:;"
     />
     <title>DailyPlanner</title>
     <link rel="stylesheet" href="styles.css" />
@@ -121,7 +121,7 @@
               id="new-btn"
               type="button"
               title="New"
-              class="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white transition hover:bg-brand-dark"
+              class="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-black transition hover:bg-brand-dark"
             >
               + New
             </button>
@@ -576,7 +576,7 @@
               <button
                 id="ai-open-settings-btn"
                 type="button"
-                class="mt-4 rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-dark"
+                class="mt-4 rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-black transition hover:bg-brand-dark"
               >
                 Open Settings
               </button>
@@ -616,7 +616,7 @@
                   type="button"
                   title="Send"
                   aria-label="Send"
-                  class="rounded-xl bg-brand p-2 text-white transition hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-50"
+                  class="rounded-xl bg-brand p-2 text-black transition hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <svg id="ai-send-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M22 2L11 13"></path>
@@ -655,7 +655,7 @@
                     <button
                       id="ai-save-key-btn"
                       type="button"
-                      class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-50"
+                      class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-black transition hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       Save
                     </button>
@@ -709,7 +709,7 @@
                     max="1.5"
                     step="0.1"
                     value="0.7"
-                    class="w-full accent-[#6c5ce7]"
+                    class="w-full accent-[#82FB9C]"
                   />
                 </div>
               </div>
@@ -724,7 +724,7 @@
                 <button
                   id="export-sql-btn"
                   type="button"
-                  class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-dark"
+                  class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-black transition hover:bg-brand-dark"
                 >
                   Export SQL backup
                 </button>
@@ -806,7 +806,7 @@
             <button
               id="save-btn"
               type="submit"
-              class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-dark"
+              class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-black transition hover:bg-brand-dark"
             >
               Save
             </button>
@@ -890,7 +890,7 @@
             <button
               id="note-save-btn"
               type="submit"
-              class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-dark"
+              class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-black transition hover:bg-brand-dark"
             >
               Save
             </button>
@@ -934,7 +934,7 @@
             <button
               id="ai-note-save-btn"
               type="submit"
-              class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-dark"
+              class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-black transition hover:bg-brand-dark"
             >
               Save
             </button>
@@ -990,7 +990,7 @@
             <button
               id="folder-save-btn"
               type="submit"
-              class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-dark"
+              class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-black transition hover:bg-brand-dark"
             >
               Save
             </button>
@@ -1036,7 +1036,7 @@
             <button
               id="board-save-btn"
               type="submit"
-              class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-dark"
+              class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-black transition hover:bg-brand-dark"
             >
               Save
             </button>
@@ -1082,7 +1082,7 @@
             <button
               id="kanban-column-save-btn"
               type="submit"
-              class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-dark"
+              class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-black transition hover:bg-brand-dark"
             >
               Save
             </button>

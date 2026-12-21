@@ -15,9 +15,9 @@ const path = require('path');
 const SIZE = 256;
 
 /** The glyph is a "DP" monogram (DailyPlanner) drawn with rounded strokes. */
-const BACKGROUND_TOP = { r: 0x6c, g: 0x5c, b: 0xe7 }; // brand
-const BACKGROUND_BOTTOM = { r: 0x4b, g: 0x3f, b: 0xa8 }; // darker brand
-const FOREGROUND = { r: 0xff, g: 0xff, b: 0xff };
+const BACKGROUND_TOP = { r: 0x82, g: 0xfb, b: 0x9c }; // brand green (#82FB9C)
+const BACKGROUND_BOTTOM = { r: 0x4f, g: 0xe8, b: 0x8f }; // darker brand green (#4fe88f)
+const FOREGROUND = { r: 0x0b, g: 0x0c, b: 0x16 }; // dark background (#0B0C16)
 
 /**
  * Source-over composite of one shape onto an RGBA buffer at a given coverage.
