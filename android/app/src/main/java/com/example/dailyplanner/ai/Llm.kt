@@ -16,6 +16,8 @@ data class ToolCall(
 data class ApiMessage(
     val role: String,
     val content: String? = null,
+    /** Attached-photo data URLs on a user message (multimodal content parts). */
+    val images: List<String>? = null,
     val toolCalls: List<ToolCall>? = null,
     val toolCallId: String? = null
 )

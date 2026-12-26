@@ -137,7 +137,8 @@ fun AppRoot(viewModel: AppViewModel) {
                             onUpdateNote = viewModel::updateNote,
                             onDelete = viewModel::deleteNote,
                             onSearchQueryChange = viewModel::setNoteSearchQuery,
-                            onAskAi = viewModel::askAiAboutNote
+                            onAskAi = viewModel::askAiAboutNote,
+                            onNoteScrollConsumed = viewModel::clearNoteScrollTarget
                         )
 
                         WorkspaceMode.AI -> AiScreen(

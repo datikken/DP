@@ -55,3 +55,41 @@
 .drop-right {
   box-shadow: inset -3px 0 0 0 #82FB9C;
 }
+
+/* App-wide scrollbars: thin, theme-matched, always grabbable. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #3d3d3d transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: #3d3d3d;
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: #5c5c5c;
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Mode tabs overflow horizontally and scroll instead of clipping. */
+#mode-switch {
+  overflow-x: auto;
+}
+
+#mode-switch .mode-tab {
+  min-width: max-content;
+  white-space: nowrap;
+}

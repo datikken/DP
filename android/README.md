@@ -506,6 +506,7 @@ util/
 5. **Re-check all** links with the refresh button in the sidebar.
 6. **Open** a link in the phone's browser.
 7. The last logged-in account is remembered, so reopening the app skips sign-in until you log out.
+8. In **Settings → MCP servers**, connect **Model Context Protocol (MCP) servers** over HTTP; the AI assistant can then use their tools (e.g. files, databases, external services).
 
 All data is stored **locally on the device** — there is no server or cloud sync.
 

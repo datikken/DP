@@ -30,15 +30,30 @@ function applyTabClasses(isLogin: boolean): void {
 }
 
 function setMessage(text: string, type: 'error' | 'success' | '' = ''): void {
-  message.textContent = text;
-  const base = 'mt-3.5 min-h-[20px] text-center text-sm';
+  const base =
+    'mt-3.5 min-h-[20px] text-center text-sm flex items-center justify-center gap-2';
   const color =
     type === 'error'
       ? 'text-red-400'
       : type === 'success'
-      ? 'text-green-400'
-      : 'text-slate-200';
+        ? 'text-green-400'
+        : 'text-slate-200';
   message.className = `${base} ${color}`;
+  message.innerHTML = '';
+  if (!text) return;
+
+  const label = document.createElement('span');
+  label.textContent = text;
+
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.title = 'Dismiss';
+  close.setAttribute('aria-label', 'Dismiss message');
+  close.className = 'shrink-0 text-base leading-none opacity-70 transition hover:opacity-100';
+  close.textContent = '✕';
+  close.addEventListener('click', () => setMessage(''));
+
+  message.append(label, close);
 }
 
 function setMode(next: Mode): void {

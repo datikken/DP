@@ -158,6 +158,15 @@ The `icon` script (`node scripts/make-icon.js`) generates `build/icon.ico` + `bu
 
 In the desktop app, the gear beside **Log out** opens **Database settings**. Export saves all accounts, links, and notes to a SQL backup; importing one replaces the current database and may require you to sign in again.
 
+### 3.6 MCP servers
+
+The AI assistant can also use tools from **any Model Context Protocol (MCP) server**. Open **Settings → MCP servers** and add a server:
+
+- **stdio** — run a local command, e.g. `npx -y @modelcontextprotocol/server-filesystem /path/to/dir` or `uvx mcp-server-git`. The app launches the command and speaks newline-delimited JSON-RPC over stdin/stdout.
+- **HTTP** — point at a streamable-HTTP MCP endpoint (`http://host:port/mcp`), optionally with headers such as `Authorization: Bearer …`.
+
+Each server's tools are exposed to the assistant as `mcp__…` tools. A server can be marked **read-only** (its tools are then blocked while read-only mode is on), disabled, edited, tested, or removed. **Android** supports the HTTP transport only (a phone cannot spawn a local subprocess).
+
 ---
 
 ## 4. Android app — build

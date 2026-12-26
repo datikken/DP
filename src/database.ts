@@ -143,6 +143,7 @@ export function initDatabase(): Database {
       board_id TEXT NOT NULL,
       name TEXT NOT NULL,
       position INTEGER NOT NULL DEFAULT 0,
+      archived INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
@@ -189,6 +190,7 @@ export function initDatabase(): Database {
       conversation_id TEXT NOT NULL,
       role TEXT NOT NULL,
       content TEXT NOT NULL DEFAULT '',
+      images TEXT,
       tool_calls TEXT,
       tool_call_id TEXT,
       tool_name TEXT,
@@ -206,6 +208,8 @@ export function initDatabase(): Database {
   migrateNotesFolderColumn();
   migrateNotesKanbanColumns();
   migrateBoards();
+  migrateKanbanColumnsArchived();
+  migrateMessagesImagesColumn();
 
   return db;
 }
@@ -448,6 +452,40 @@ function migrateBoards(): void {
   database.exec(
     'CREATE INDEX IF NOT EXISTS idx_kanban_columns_board ON kanban_columns(board_id, position)'
   );
+}
+
+/**
+ * Adds the `archived` flag to `kanban_columns` for databases created before
+ * column archiving existed. New databases get the column from the initial
+ * schema; existing ones are patched in place, keeping every current column
+ * visible (archived = 0).
+ */
+function migrateKanbanColumnsArchived(): void {
+  const database = getDb();
+  const columns = database
+    .prepare('PRAGMA table_info(kanban_columns)')
+    .all() as unknown as Array<{ name: string }>;
+  if (columns.some((c) => c.name === 'archived')) {
+    return;
+  }
+  database.exec('ALTER TABLE kanban_columns ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
+}
+
+/**
+ * Adds the `images` column (a JSON array of attached-photo data URLs) to the
+ * messages table for databases created before photo uploads existed. New
+ * databases get the column from the initial schema; existing ones are patched
+ * in place with a nullable column.
+ */
+function migrateMessagesImagesColumn(): void {
+  const database = getDb();
+  const columns = database
+    .prepare('PRAGMA table_info(messages)')
+    .all() as unknown as Array<{ name: string }>;
+  if (columns.some((c) => c.name === 'images')) {
+    return;
+  }
+  database.exec('ALTER TABLE messages ADD COLUMN images TEXT');
 }
 
 /**
@@ -924,6 +962,10 @@ export function importDatabaseSql(sql: string): void {
   // and `notes` without `board_id`. Patch the column in and assign every user's
   // columns/notes to a default board.
   migrateBoards();
+
+  // A backup created before column archiving existed recreates `kanban_columns`
+  // without the `archived` flag. Patch it back in so every column is visible.
+  migrateKanbanColumnsArchived();
 }
 
 export function findUserByUsername(username: string): { id: string; username: string } | null {
@@ -1816,7 +1858,7 @@ function ensureDefaultBoard(userId: string): string {
 
 // ---- Kanban column CRUD (all scoped to the owning user + board) ----
 
-const KANBAN_COLUMN_COLUMNS = 'id, user_id, board_id, name, position, created_at, updated_at';
+const KANBAN_COLUMN_COLUMNS = 'id, user_id, board_id, name, position, archived, created_at, updated_at';
 
 /** Columns sort by position (lower first), then id for stability. */
 const KANBAN_COLUMN_ORDER = 'position ASC, id ASC';
@@ -1841,7 +1883,18 @@ export function listKanbanColumns(userId: string, boardId: string): KanbanColumn
   const database = getDb();
   const rows = database
     .prepare(
-      `SELECT ${KANBAN_COLUMN_COLUMNS} FROM kanban_columns WHERE user_id = ? AND board_id = ? ORDER BY ${KANBAN_COLUMN_ORDER}`
+      `SELECT ${KANBAN_COLUMN_COLUMNS} FROM kanban_columns WHERE user_id = ? AND board_id = ? AND archived = 0 ORDER BY ${KANBAN_COLUMN_ORDER}`
+    )
+    .all([userId, boardId]) as unknown as KanbanColumn[];
+  return { ok: true, columns: rows };
+}
+
+/** Lists a board's archived columns (hidden from the board but kept in the DB). */
+export function listArchivedKanbanColumns(userId: string, boardId: string): KanbanColumnListResult {
+  const database = getDb();
+  const rows = database
+    .prepare(
+      `SELECT ${KANBAN_COLUMN_COLUMNS} FROM kanban_columns WHERE user_id = ? AND board_id = ? AND archived = 1 ORDER BY ${KANBAN_COLUMN_ORDER}`
     )
     .all([userId, boardId]) as unknown as KanbanColumn[];
   return { ok: true, columns: rows };
@@ -1920,6 +1973,44 @@ export function renameKanbanColumn(
 }
 
 /**
+ * Archives a column. The column and all of its notes stay in the database, but
+ * the column is no longer listed on the board (its notes are only reachable by
+ * unarchiving the column).
+ */
+export function archiveKanbanColumn(userId: string, id: string): KanbanColumnResult {
+  const existing = getKanbanColumn(userId, id);
+  if (!existing.ok) {
+    return existing;
+  }
+
+  const database = getDb();
+  database
+    .prepare(
+      "UPDATE kanban_columns SET archived = 1, updated_at = datetime('now') WHERE id = ? AND user_id = ?"
+    )
+    .run([id, userId]);
+
+  return getKanbanColumn(userId, id);
+}
+
+/** Restores an archived column back onto the board at the far right. */
+export function unarchiveKanbanColumn(userId: string, id: string): KanbanColumnResult {
+  const existing = getKanbanColumn(userId, id);
+  if (!existing.ok) {
+    return existing;
+  }
+
+  const database = getDb();
+  database
+    .prepare(
+      "UPDATE kanban_columns SET archived = 0, position = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?"
+    )
+    .run([nextKanbanColumnPosition(userId, existing.column.board_id), id, userId]);
+
+  return getKanbanColumn(userId, id);
+}
+
+/**
  * Deletes a kanban column. Its notes are moved back to the Backlog
  * (ON DELETE SET NULL), never deleted.
  */
@@ -1948,7 +2039,7 @@ export function reorderKanbanColumns(
   const database = getDb();
 
   const owned = database
-    .prepare('SELECT id FROM kanban_columns WHERE user_id = ? AND board_id = ?')
+    .prepare('SELECT id FROM kanban_columns WHERE user_id = ? AND board_id = ? AND archived = 0')
     .all([userId, boardId]) as unknown as Array<{ id: string }>;
   const ownedIds = new Set(owned.map((r) => r.id));
 
@@ -1981,7 +2072,7 @@ export function reorderKanbanColumns(
 // ---- AI conversations & messages ----
 
 const CONVERSATION_COLUMNS = 'id, user_id, title, source_note_id, created_at, updated_at';
-const MESSAGE_COLUMNS = 'id, conversation_id, role, content, tool_calls, tool_call_id, tool_name, created_at';
+const MESSAGE_COLUMNS = 'id, conversation_id, role, content, images, tool_calls, tool_call_id, tool_name, created_at';
 
 interface ConversationRow {
   id: string;
@@ -1997,6 +2088,7 @@ interface MessageRow {
   conversation_id: string;
   role: string;
   content: string;
+  images: string | null;
   tool_calls: string | null;
   tool_call_id: string | null;
   tool_name: string | null;
@@ -2047,12 +2139,31 @@ function toolCallsFromJson(json: string | null): ToolCall[] {
   }
 }
 
+/** Serialises attached photo data URLs to the `images` column (or null). */
+function imagesToJson(images: string[]): string | null {
+  if (images.length === 0) return null;
+  return JSON.stringify(images);
+}
+
+/** Parses the `images` column back into a list of data URLs. */
+function imagesFromJson(json: string | null): string[] {
+  if (!json) return [];
+  try {
+    const parsed = JSON.parse(json) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((url): url is string => typeof url === 'string');
+  } catch {
+    return [];
+  }
+}
+
 function toAiMessage(row: MessageRow): AiMessage {
   return {
     id: String(row.id),
     conversationId: String(row.conversation_id),
     role: row.role as AiMessage['role'],
     content: row.content,
+    images: imagesFromJson(row.images),
     toolCalls: toolCallsFromJson(row.tool_calls),
     toolCallId: row.tool_call_id,
     toolName: row.tool_name,
@@ -2141,14 +2252,15 @@ export function appendMessage(message: AiMessage): void {
   database
     .prepare(
       `INSERT INTO messages
-        (id, conversation_id, role, content, tool_calls, tool_call_id, tool_name, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        (id, conversation_id, role, content, images, tool_calls, tool_call_id, tool_name, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run([
       message.id,
       message.conversationId,
       message.role,
       message.content,
+      imagesToJson(message.images),
       toolCallsToJson(message.toolCalls),
       message.toolCallId,
       message.toolName,

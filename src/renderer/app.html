@@ -506,7 +506,7 @@
 
           <!-- ============ KANBAN VIEW ============ -->
           <section id="kanban-view" class="hidden min-h-0 flex-1 flex-col">
-            <div id="kanban-board-bar" class="mb-2 flex items-center gap-2">
+            <div id="kanban-board-bar" class="mb-2 flex items-center gap-2 overflow-x-auto">
               <!-- board chips rendered by app.ts -->
             </div>
             <div id="kanban-scroll" class="min-h-0 flex-1 overflow-x-auto overflow-y-hidden">
@@ -532,6 +532,18 @@
               </div>
               <div class="flex shrink-0 items-center gap-1">
                 <div id="ai-conversation-actions" class="hidden items-center gap-1">
+                  <button
+                    id="ai-copy-context-btn"
+                    type="button"
+                    title="Copy whole conversation"
+                    aria-label="Copy whole conversation"
+                    class="rounded-lg bg-base-600 p-1.5 text-slate-300 transition hover:bg-base-700 hover:text-slate-100"
+                  >
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                    </svg>
+                  </button>
                   <button
                     id="ai-rename-btn"
                     type="button"
@@ -563,7 +575,7 @@
             <!-- Error banner -->
             <div
               id="ai-error"
-              class="mb-2 hidden rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300"
+              class="mb-2 hidden flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300"
             ></div>
 
             <!-- Message list -->
@@ -595,8 +607,8 @@
                 <button
                   id="ai-attach-btn"
                   type="button"
-                  title="Attach a text file"
-                  aria-label="Attach a text file"
+                  title="Attach a file (text or image, up to 10 MB)"
+                  aria-label="Attach a file"
                   class="rounded-lg bg-base-600 p-2 text-slate-300 transition hover:bg-base-700 hover:text-slate-100"
                 >
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -681,6 +693,15 @@
                     >
                       deepseek-reasoner
                     </button>
+                    <button
+                      id="ai-model-flash"
+                      type="button"
+                      data-model="deepseek-flash"
+                      title="Supports photo uploads (vision)"
+                      class="ai-model-chip rounded-lg px-3 py-1.5 text-sm font-semibold text-slate-400 transition hover:text-slate-200"
+                    >
+                      deepseek-flash
+                    </button>
                   </div>
                 </div>
 
@@ -711,6 +732,119 @@
                     value="0.7"
                     class="w-full accent-[#82FB9C]"
                   />
+                </div>
+              </div>
+
+              <!-- MCP servers -->
+              <div class="rounded-xl border border-base-600 bg-base-800 p-6">
+                <h2 class="text-xl font-bold text-slate-100">MCP servers</h2>
+                <p class="mt-1 text-sm text-slate-400">
+                  Connect Model Context Protocol servers to give the assistant extra tools
+                  (files, databases, external services).
+                </p>
+
+                <div id="mcp-server-list" class="mt-4 space-y-2"></div>
+
+                <div class="mt-5 rounded-lg border border-base-600 bg-base-700/40 p-4">
+                  <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label for="mcp-name" class="mb-1 block text-xs font-semibold text-slate-400">Name *</label>
+                      <input
+                        id="mcp-name"
+                        type="text"
+                        placeholder="e.g. Filesystem"
+                        class="w-full rounded-lg border border-base-600 bg-base-700 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-brand"
+                      />
+                    </div>
+                    <div>
+                      <label for="mcp-transport" class="mb-1 block text-xs font-semibold text-slate-400">Transport</label>
+                      <select
+                        id="mcp-transport"
+                        class="w-full rounded-lg border border-base-600 bg-base-700 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-brand"
+                      >
+                        <option value="stdio">stdio (local command)</option>
+                        <option value="http">HTTP (streamable)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div id="mcp-stdio-fields" class="mt-3 space-y-3">
+                    <div>
+                      <label for="mcp-command" class="mb-1 block text-xs font-semibold text-slate-400">Command *</label>
+                      <input
+                        id="mcp-command"
+                        type="text"
+                        placeholder="npx"
+                        class="w-full rounded-lg border border-base-600 bg-base-700 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-brand"
+                      />
+                    </div>
+                    <div>
+                      <label for="mcp-args" class="mb-1 block text-xs font-semibold text-slate-400">Arguments (space-separated, quote to keep spaces)</label>
+                      <input
+                        id="mcp-args"
+                        type="text"
+                        placeholder="-y @modelcontextprotocol/server-filesystem /tmp"
+                        class="w-full rounded-lg border border-base-600 bg-base-700 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-brand"
+                      />
+                    </div>
+                  </div>
+
+                  <div id="mcp-http-fields" class="mt-3 hidden space-y-3">
+                    <div>
+                      <label for="mcp-url" class="mb-1 block text-xs font-semibold text-slate-400">URL *</label>
+                      <input
+                        id="mcp-url"
+                        type="text"
+                        placeholder="http://127.0.0.1:3000/mcp"
+                        class="w-full rounded-lg border border-base-600 bg-base-700 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-brand"
+                      />
+                    </div>
+                    <div>
+                      <label for="mcp-headers" class="mb-1 block text-xs font-semibold text-slate-400">Headers (one per line: Name: value)</label>
+                      <textarea
+                        id="mcp-headers"
+                        rows="2"
+                        placeholder="Authorization: Bearer …"
+                        class="w-full resize-none rounded-lg border border-base-600 bg-base-700 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-brand"
+                      ></textarea>
+                    </div>
+                  </div>
+
+                  <div class="mt-3 flex items-center justify-between gap-4">
+                    <div>
+                      <span class="block text-sm font-semibold text-slate-200">Read-only tools</span>
+                      <span class="text-xs text-slate-500">Block these tools while read-only mode is on.</span>
+                    </div>
+                    <label class="relative inline-flex cursor-pointer items-center">
+                      <input id="mcp-readonly" type="checkbox" class="peer sr-only" />
+                      <div class="h-6 w-11 rounded-full bg-base-600 after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-slate-300 after:transition peer-checked:bg-brand peer-checked:after:translate-x-5"></div>
+                    </label>
+                  </div>
+
+                  <div class="mt-4 flex flex-wrap gap-2">
+                    <button
+                      id="mcp-save-btn"
+                      type="button"
+                      class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-black transition hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Add server
+                    </button>
+                    <button
+                      id="mcp-test-btn"
+                      type="button"
+                      class="rounded-lg bg-base-600 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-base-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Test connection
+                    </button>
+                    <button
+                      id="mcp-clear-btn"
+                      type="button"
+                      class="rounded-lg bg-base-600 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-base-700"
+                    >
+                      Clear form
+                    </button>
+                  </div>
+                  <p id="mcp-form-error" class="mt-2 min-h-[18px] text-sm text-red-400"></p>
                 </div>
               </div>
 
@@ -1045,6 +1179,29 @@
       </div>
     </div>
 
+    <!-- ============ Kanban archived columns modal ============ -->
+    <div
+      id="kanban-archived-modal"
+      class="fixed inset-0 z-50 hidden items-center justify-center bg-black/60 p-4"
+    >
+      <div class="w-full max-w-md rounded-2xl border border-base-600 bg-base-800 p-6 shadow-2xl">
+        <h2 class="mb-4 text-lg font-bold text-slate-100">Archived columns</h2>
+        <p id="kanban-archived-empty" class="mb-3 hidden text-sm text-slate-500">
+          No archived columns.
+        </p>
+        <div id="kanban-archived-list" class="max-h-80 space-y-2 overflow-y-auto"></div>
+        <div class="mt-5 flex justify-end">
+          <button
+            id="kanban-archived-close-btn"
+            type="button"
+            class="rounded-lg bg-base-600 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-base-700"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- ============ Kanban column modal ============ -->
     <div
       id="kanban-column-modal"
@@ -1088,6 +1245,64 @@
             </button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- ============ Confirm dialog (custom, replaces window.confirm) ============ -->
+    <div
+      id="confirm-modal"
+      class="fixed inset-0 z-[60] hidden items-center justify-center bg-black/60 p-4"
+    >
+      <div class="w-full max-w-sm rounded-2xl border border-base-600 bg-base-800 p-6 shadow-2xl">
+        <h2 id="confirm-title" class="mb-3 text-lg font-bold text-slate-100">Confirm</h2>
+        <p id="confirm-message" class="mb-5 whitespace-pre-wrap text-sm text-slate-300"></p>
+        <div class="flex justify-end gap-3">
+          <button
+            id="confirm-cancel-btn"
+            type="button"
+            class="rounded-lg bg-base-600 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-base-700"
+          >
+            Cancel
+          </button>
+          <button
+            id="confirm-ok-btn"
+            type="button"
+            class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-black transition hover:bg-brand-dark"
+          >
+            OK
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ Prompt dialog (custom, replaces window.prompt) ============ -->
+    <div
+      id="prompt-modal"
+      class="fixed inset-0 z-[60] hidden items-center justify-center bg-black/60 p-4"
+    >
+      <div class="w-full max-w-sm rounded-2xl border border-base-600 bg-base-800 p-6 shadow-2xl">
+        <h2 id="prompt-title" class="mb-3 text-lg font-bold text-slate-100">Rename</h2>
+        <input
+          id="prompt-input"
+          type="text"
+          class="mb-5 w-full rounded-lg border border-base-600 bg-base-700 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-brand"
+        />
+        <div class="flex justify-end gap-3">
+          <button
+            id="prompt-cancel-btn"
+            type="button"
+            class="rounded-lg bg-base-600 px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-base-700"
+          >
+            Cancel
+          </button>
+          <button
+            id="prompt-ok-btn"
+            type="button"
+            class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-black transition hover:bg-brand-dark"
+          >
+            OK
+          </button>
+        </div>
       </div>
     </div>
 

@@ -60,6 +60,8 @@ data class MessageEntity(
     @ColumnInfo(name = "conversation_id") val conversationId: String,
     val role: String,
     val content: String,
+    /** JSON array of attached-photo data URLs (empty/null for text-only messages). */
+    val images: String?,
     @ColumnInfo(name = "tool_calls") val toolCalls: String?,
     @ColumnInfo(name = "tool_call_id") val toolCallId: String?,
     @ColumnInfo(name = "tool_name") val toolName: String?,

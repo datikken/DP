@@ -28,6 +28,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -45,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.dailyplanner.ai.AiSettings
+import com.example.dailyplanner.ai.McpServerConfig
 import com.example.dailyplanner.ui.AppUiState
 import com.example.dailyplanner.ui.ai.AiViewModel
 import com.example.dailyplanner.ui.theme.Base800
@@ -66,6 +69,9 @@ fun SettingsScreen(
     val aiViewModel: AiViewModel = viewModel()
     val aiState by aiViewModel.state.collectAsStateWithLifecycle()
     val aiSettings = aiState.settings
+
+    val mcpViewModel: McpViewModel = viewModel()
+    val mcpState by mcpViewModel.state.collectAsStateWithLifecycle()
 
     val currentMessage = state.message
     LaunchedEffect(currentMessage) {
@@ -114,6 +120,26 @@ fun SettingsScreen(
                 onSelectModel = aiViewModel::setModel,
                 onSetTemperature = aiViewModel::setTemperature,
                 onSetReadOnly = aiViewModel::setReadOnly
+            )
+
+            Spacer(Modifier.height(32.dp))
+
+            SectionTitle("MCP servers")
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Connect Model Context Protocol servers to give the assistant extra tools.",
+                fontSize = 13.sp,
+                color = Slate400,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(16.dp))
+
+            McpServersSection(
+                state = mcpState,
+                onSave = mcpViewModel::save,
+                onDelete = mcpViewModel::delete,
+                onToggleEnabled = mcpViewModel::toggleEnabled,
+                onTest = mcpViewModel::test
             )
 
             Spacer(Modifier.height(32.dp))
@@ -263,4 +289,201 @@ private fun DeepSeekAiSection(
             valueRange = 0f..1.5f
         )
     }
+}
+
+@Composable
+private fun McpServersSection(
+    state: McpUiState,
+    onSave: (McpServerConfig) -> Unit,
+    onDelete: (String) -> Unit,
+    onToggleEnabled: (McpServerConfig) -> Unit,
+    onTest: (McpServerConfig) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    var headers by remember { mutableStateOf("") }
+    var readOnly by remember { mutableStateOf(false) }
+    var editingId by remember { mutableStateOf<String?>(null) }
+
+    fun buildServer(): McpServerConfig = McpServerConfig(
+        id = editingId ?: "",
+        name = name.trim(),
+        url = url.trim(),
+        headers = parseHeaderLines(headers),
+        readOnly = readOnly,
+        enabled = true
+    )
+
+    fun clearForm() {
+        editingId = null
+        name = ""
+        url = ""
+        headers = ""
+        readOnly = false
+    }
+
+    Column(Modifier.fillMaxWidth()) {
+        if (state.servers.isEmpty()) {
+            Text("No MCP servers configured yet.", fontSize = 13.sp, color = Slate400)
+        } else {
+            state.servers.forEach { server ->
+                McpServerRow(
+                    server = server,
+                    testing = state.testingId == server.id,
+                    onToggleEnabled = { onToggleEnabled(server) },
+                    onTest = { onTest(server) },
+                    onEdit = {
+                        editingId = server.id
+                        name = server.name
+                        url = server.url
+                        headers = server.headers.entries.joinToString("\n") { "${it.key}: ${it.value}" }
+                        readOnly = server.readOnly
+                    },
+                    onDelete = { onDelete(server.id) }
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            label = { Text("Name *") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = url,
+            onValueChange = { url = it },
+            label = { Text("URL *") },
+            singleLine = true,
+            placeholder = { Text("http://127.0.0.1:3000/mcp") },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = headers,
+            onValueChange = { headers = it },
+            label = { Text("Headers (one per line: Name: value)") },
+            placeholder = { Text("Authorization: Bearer …") },
+            minLines = 2,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Read-only tools", fontSize = 14.sp, color = Slate200)
+                Text("Block these tools while read-only mode is on.", fontSize = 12.sp, color = Slate400)
+            }
+            Spacer(Modifier.width(12.dp))
+            Switch(
+                checked = readOnly,
+                onCheckedChange = { readOnly = it },
+                colors = SwitchDefaults.colors(checkedThumbColor = Slate200, checkedTrackColor = Brand)
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    onSave(buildServer())
+                    clearForm()
+                },
+                enabled = name.isNotBlank() && url.isNotBlank(),
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Brand)
+            ) {
+                Text(if (editingId == null) "Add server" else "Save server", color = Slate200)
+            }
+            Button(
+                onClick = { onTest(buildServer()) },
+                enabled = name.isNotBlank() && url.isNotBlank(),
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Base800)
+            ) {
+                Text("Test", color = Slate200)
+            }
+            if (editingId != null) {
+                Button(
+                    onClick = { clearForm() },
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Base800)
+                ) {
+                    Text("Cancel", color = Slate200)
+                }
+            }
+        }
+
+        state.message?.let { message ->
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = message,
+                fontSize = 13.sp,
+                color = if (state.messageIsError) Color(0xFFF87171) else Color(0xFF82FB9C)
+            )
+        }
+    }
+}
+
+@Composable
+private fun McpServerRow(
+    server: McpServerConfig,
+    testing: Boolean,
+    onToggleEnabled: () -> Unit,
+    onTest: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(Base800, RoundedCornerShape(8.dp))
+            .padding(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(server.name, fontSize = 14.sp, color = Slate200, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "${server.url} · ${if (server.enabled) "enabled" else "disabled"} · ${if (server.readOnly) "read-only" else "writable"}",
+                    fontSize = 12.sp,
+                    color = Slate400
+                )
+            }
+            Switch(
+                checked = server.enabled,
+                onCheckedChange = { onToggleEnabled() },
+                colors = SwitchDefaults.colors(checkedThumbColor = Slate200, checkedTrackColor = Brand)
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = onTest) { Text(if (testing) "Testing…" else "Test") }
+            TextButton(onClick = onEdit) { Text("Edit") }
+            TextButton(onClick = onDelete) { Text("Delete", color = Color(0xFFF87171)) }
+        }
+    }
+}
+
+private fun parseHeaderLines(text: String): Map<String, String> {
+    val map = mutableMapOf<String, String>()
+    text.lines().forEach { line ->
+        val idx = line.indexOf(':')
+        if (idx > 0) {
+            val key = line.substring(0, idx).trim()
+            val value = line.substring(idx + 1).trim()
+            if (key.isNotEmpty() && value.isNotEmpty()) map[key] = value
+        }
+    }
+    return map
 }

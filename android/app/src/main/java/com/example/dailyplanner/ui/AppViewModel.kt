@@ -86,7 +86,9 @@ data class AppUiState(
     val noteSearchQuery: String = "",
     val noteEditor: NoteEditorState? = null,
     /** Pending "Ask AI" request: the AI screen consumes it and then clears it. */
-    val aiNoteLaunch: AiNoteLaunch? = null
+    val aiNoteLaunch: AiNoteLaunch? = null,
+    /** Set when a note is created so the notes list scrolls to it (then cleared). */
+    val noteScrollTargetId: String? = null
 ) {
     /** The currently selected link, or null when nothing is selected. */
     val selectedLink: Link?
@@ -729,6 +731,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update {
                         it.copy(
                             selectedNoteId = res.note.id,
+                            noteScrollTargetId = res.note.id,
                             message = UiMessage("Note created.")
                         )
                     }
@@ -739,6 +742,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    /** Clears the pending scroll target once the list has scrolled to it. */
+    fun clearNoteScrollTarget() {
+        _state.update { it.copy(noteScrollTargetId = null) }
     }
 
     fun updateNote(id: String, name: String, content: String) {

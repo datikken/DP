@@ -10,7 +10,7 @@ import java.util.UUID
 
 @Database(
     entities = [UserEntity::class, LinkEntity::class, NoteEntity::class, ConversationEntity::class, MessageEntity::class],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -40,7 +40,8 @@ abstract class AppDatabase : RoomDatabase() {
                 //  v5: primary keys become UUID v4 strings
                 //  v6: added the AI conversations + messages tables
                 //  v7: conversations gain an optional source_note_id
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                //  v8: messages gain an `images` column (attached-photo data URLs)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                 .build()
     }
 }
@@ -363,6 +364,16 @@ private val MIGRATION_5_6 = object : Migration(5, 6) {
 private val MIGRATION_6_7 = object : Migration(6, 7) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE conversations ADD COLUMN source_note_id TEXT")
+    }
+}
+
+/**
+ * v7 -> v8: messages may carry attached-photo data URLs (a JSON array string),
+ * mirroring the desktop app's `images` column. Existing rows stay null.
+ */
+private val MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE messages ADD COLUMN images TEXT")
     }
 }
 

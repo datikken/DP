@@ -239,6 +239,8 @@ export interface KanbanColumn {
   board_id: string;
   name: string;
   position: number;
+  /** 1 when the column is archived, 0 otherwise. Archived columns and their notes stay in the database but are hidden from the board. */
+  archived: number;
   created_at: string;
   updated_at: string;
 }
@@ -288,6 +290,12 @@ export interface AiMessage {
   conversationId: string;
   role: 'user' | 'assistant' | 'tool';
   content: string;
+  /**
+   * Photos attached to a user message, stored as `data:image/...;base64,...`
+   * URLs. Sent to the model as multimodal `image_url` content parts and
+   * rendered back as thumbnails in the chat history.
+   */
+  images: string[];
   /** Assistant tool calls, parsed from the stored JSON array (else empty). */
   toolCalls: ToolCall[];
   toolCallId: string | null;
@@ -314,9 +322,21 @@ export interface AiSettings {
 }
 
 /** The DeepSeek models offered in the settings UI. */
-export const AI_MODELS = ['deepseek-chat', 'deepseek-reasoner'] as const;
+export const AI_MODELS = ['deepseek-chat', 'deepseek-reasoner', 'deepseek-flash'] as const;
 
 export const AI_MODEL_DEFAULT = 'deepseek-chat';
+
+/**
+ * Models that accept image (`image_url`) content. `deepseek-flash` is the
+ * current vision-capable DeepSeek model; the legacy
+ * `deepseek-v4-flash-vision-exp` name is still accepted by the API.
+ */
+export const AI_VISION_MODELS = ['deepseek-flash', 'deepseek-v4-flash-vision-exp'] as const;
+
+/** Whether a model name can see attached photos. */
+export function aiModelSupportsVision(model: string): boolean {
+  return (AI_VISION_MODELS as readonly string[]).includes(model);
+}
 
 export type AiConversationResult =
   | { ok: true; conversation: Conversation }
@@ -344,4 +364,60 @@ export type AiEvent =
   | { type: 'approval'; conversationId: string; call: ToolCall }
   | { type: 'error'; conversationId: string; message: string }
   | { type: 'done'; conversationId: string };
+
+// ---- MCP (Model Context Protocol) ----
+
+/** Transport used to reach an MCP server. */
+export type McpTransport = 'stdio' | 'http';
+
+/**
+ * A user-configured MCP server. `stdio` servers are launched as a local
+ * subprocess; `http` servers are reached over the streamable-HTTP transport.
+ * `readOnly` downgrades every tool the server exposes to READ permission, so
+ * they are blocked while the assistant is in read-only mode.
+ */
+export interface McpServerConfig {
+  id: string;
+  name: string;
+  transport: McpTransport;
+  /** stdio only: the command to run (e.g. `npx`). */
+  command?: string;
+  /** stdio only: arguments to pass to the command. */
+  args?: string[];
+  /** stdio only: extra environment variables for the subprocess. */
+  env?: Record<string, string>;
+  /** http only: the server URL (e.g. `http://127.0.0.1:3000/mcp`). */
+  url?: string;
+  /** http only: extra headers (e.g. an Authorization bearer token). */
+  headers?: Record<string, string>;
+  readOnly: boolean;
+  enabled: boolean;
+}
+
+export type McpServerListResult =
+  | { ok: true; servers: McpServerConfig[] }
+  | { ok: false; error: string };
+
+export type McpServerSaveResult =
+  | { ok: true; server: McpServerConfig }
+  | { ok: false; error: string };
+
+export type McpServerDeleteResult =
+  | { ok: true; id: string }
+  | { ok: false; error: string };
+
+/** A tool advertised by an MCP server (the `tools/list` shape). */
+export interface McpToolInfo {
+  name: string;
+  description: string;
+}
+
+/** Result of connecting to a server and listing its tools. */
+export type McpTestResult =
+  | {
+      ok: true;
+      serverInfo: { name?: string; version?: string } | null;
+      tools: McpToolInfo[];
+    }
+  | { ok: false; error: string };
 

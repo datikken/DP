@@ -101,7 +101,31 @@ class DeepSeekLlmClient(
                     })
                 }
             }
-            else -> put("content", message.content.orEmpty())
+            else -> {
+                // A user message with attached photos becomes a multimodal
+                // content array: text (when present) plus one image_url part
+                // per data URL.
+                val images = message.images.orEmpty()
+                if (images.isNotEmpty()) {
+                    put("content", JSONArray().apply {
+                        val text = message.content.orEmpty()
+                        if (text.isNotBlank()) {
+                            put(JSONObject().apply {
+                                put("type", "text")
+                                put("text", text)
+                            })
+                        }
+                        images.forEach { url ->
+                            put(JSONObject().apply {
+                                put("type", "image_url")
+                                put("image_url", JSONObject().apply { put("url", url) })
+                            })
+                        }
+                    })
+                } else {
+                    put("content", message.content.orEmpty())
+                }
+            }
         }
     }
 

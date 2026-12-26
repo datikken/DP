@@ -8,30 +8,32 @@ module.exports = {
         mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
       },
       colors: {
-        // "Hackerman" Omarchy theme palette (from its colors.toml).
-        // Neutral text/border scale remapped to Hackerman foreground shades.
+        // White-on-black theme: neutral text/border scale is pure monochrome.
+        // Text shades are white, with neutral grays kept only for muted/
+        // secondary text so the UI keeps its hierarchy.
         slate: {
-          50:  '#ddf7ff',
-          100: '#ddf7ff',
-          200: '#d1fffe',
-          300: '#c4d2ed',
-          400: '#b5c5db',
-          500: '#6a6e95',
-          600: '#6a6e95',
-          700: '#2d3450',
-          800: '#1f253a',
-          900: '#151828',
-          950: '#0B0C16',
+          50:  '#ffffff',
+          100: '#ffffff',
+          200: '#ffffff',
+          300: '#ffffff',
+          400: '#cfcfcf',
+          500: '#8a8a8a',
+          600: '#5c5c5c',
+          700: '#3d3d3d',
+          800: '#262626',
+          900: '#1a1a1a',
+          950: '#0d0d0d',
         },
-        // Surface/background scale remapped to Hackerman backgrounds.
+        // Surface/background scale: pure black with subtle grays for
+        // borders and elevated/hover surfaces.
         base: {
-          900: '#06060c', // darker_background
-          800: '#0B0C16', // background
-          700: '#151828', // lighter_background
-          600: '#2d3450', // muted (borders / elevated surfaces)
-          500: '#1f253a', // selection
+          900: '#000000', // deepest background
+          800: '#0a0a0a', // main surfaces
+          700: '#141414', // hover / elevated surfaces
+          600: '#242424', // borders / buttons / chips
+          500: '#1a1a1a', // selection
         },
-        // Accent = Hackerman accent green.
+        // Accent colour kept as-is (saved).
         brand: {
           DEFAULT: '#82FB9C',
           dark: '#4fe88f',

@@ -28,6 +28,11 @@ import type {
   LinkListResult,
   LinkResult,
   LinkUpdateInput,
+  McpServerConfig,
+  McpServerDeleteResult,
+  McpServerListResult,
+  McpServerSaveResult,
+  McpTestResult,
   NoteCreateInput,
   NoteDeleteResult,
   NoteListResult,
@@ -80,8 +85,11 @@ declare global {
     };
     kanban: {
       list: (boardId: string) => Promise<KanbanColumnListResult>;
+      listArchived: (boardId: string) => Promise<KanbanColumnListResult>;
       create: (input: KanbanColumnCreateInput) => Promise<KanbanColumnResult>;
       rename: (id: string, input: KanbanColumnUpdateInput) => Promise<KanbanColumnResult>;
+      archive: (id: string) => Promise<KanbanColumnResult>;
+      unarchive: (id: string) => Promise<KanbanColumnResult>;
       remove: (id: string) => Promise<KanbanColumnDeleteResult>;
       reorder: (boardId: string, orderedIds: string[]) => Promise<KanbanColumnReorderResult>;
     };
@@ -100,10 +108,20 @@ declare global {
       renameConversation: (id: string, title: string) => Promise<AiConversationResult>;
       deleteConversation: (id: string) => Promise<{ ok: true } | { ok: false; error: string }>;
       listMessages: (conversationId: string) => Promise<AiMessageListResult>;
-      send: (text: string, conversationId: string | null) => Promise<AiSendResult>;
+      send: (
+        text: string,
+        conversationId: string | null,
+        images?: string[]
+      ) => Promise<AiSendResult>;
       stop: () => Promise<{ ok: true }>;
       resolveApproval: (approved: boolean) => Promise<{ ok: true }>;
       onEvent: (callback: (event: AiEvent) => void) => void;
+    };
+    mcp: {
+      listServers: () => Promise<McpServerListResult>;
+      saveServer: (server: McpServerConfig) => Promise<McpServerSaveResult>;
+      deleteServer: (id: string) => Promise<McpServerDeleteResult>;
+      testServer: (server: McpServerConfig) => Promise<McpTestResult>;
     };
     app: {
       onFlushRequest: (callback: () => void) => void;

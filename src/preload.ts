@@ -29,6 +29,11 @@ import type {
   LinkListResult,
   LinkResult,
   LinkUpdateInput,
+  McpServerConfig,
+  McpServerDeleteResult,
+  McpServerListResult,
+  McpServerSaveResult,
+  McpTestResult,
   NoteCreateInput,
   NoteDeleteResult,
   NoteListResult,
@@ -114,10 +119,16 @@ const boardsApi = {
 const kanbanApi = {
   list: (boardId: string): Promise<KanbanColumnListResult> =>
     ipcRenderer.invoke('kanban:list', { boardId }),
+  listArchived: (boardId: string): Promise<KanbanColumnListResult> =>
+    ipcRenderer.invoke('kanban:listArchived', { boardId }),
   create: (input: KanbanColumnCreateInput): Promise<KanbanColumnResult> =>
     ipcRenderer.invoke('kanban:create', { input }),
   rename: (id: string, input: KanbanColumnUpdateInput): Promise<KanbanColumnResult> =>
     ipcRenderer.invoke('kanban:rename', { id, input }),
+  archive: (id: string): Promise<KanbanColumnResult> =>
+    ipcRenderer.invoke('kanban:archive', { id }),
+  unarchive: (id: string): Promise<KanbanColumnResult> =>
+    ipcRenderer.invoke('kanban:unarchive', { id }),
   remove: (id: string): Promise<KanbanColumnDeleteResult> =>
     ipcRenderer.invoke('kanban:delete', { id }),
   reorder: (boardId: string, orderedIds: string[]): Promise<KanbanColumnReorderResult> =>
@@ -149,8 +160,12 @@ const aiApi = {
     ipcRenderer.invoke('ai:deleteConversation', { id }),
   listMessages: (conversationId: string): Promise<AiMessageListResult> =>
     ipcRenderer.invoke('ai:listMessages', { conversationId }),
-  send: (text: string, conversationId: string | null): Promise<AiSendResult> =>
-    ipcRenderer.invoke('ai:send', { text, conversationId }),
+  send: (
+    text: string,
+    conversationId: string | null,
+    images: string[] = []
+  ): Promise<AiSendResult> =>
+    ipcRenderer.invoke('ai:send', { text, conversationId, images }),
   stop: (): Promise<{ ok: true }> => ipcRenderer.invoke('ai:stop'),
   resolveApproval: (approved: boolean): Promise<{ ok: true }> =>
     ipcRenderer.invoke('ai:resolveApproval', { approved }),
@@ -158,6 +173,16 @@ const aiApi = {
   onEvent: (callback: (event: AiEvent) => void): void => {
     ipcRenderer.on('ai:event', (_event, payload: AiEvent) => callback(payload));
   },
+};
+
+const mcpApi = {
+  listServers: (): Promise<McpServerListResult> => ipcRenderer.invoke('mcp:listServers'),
+  saveServer: (server: McpServerConfig): Promise<McpServerSaveResult> =>
+    ipcRenderer.invoke('mcp:saveServer', { server }),
+  deleteServer: (id: string): Promise<McpServerDeleteResult> =>
+    ipcRenderer.invoke('mcp:deleteServer', { id }),
+  testServer: (server: McpServerConfig): Promise<McpTestResult> =>
+    ipcRenderer.invoke('mcp:testServer', { server }),
 };
 
 const appApi = {
@@ -182,6 +207,7 @@ contextBridge.exposeInMainWorld('boards', boardsApi);
 contextBridge.exposeInMainWorld('kanban', kanbanApi);
 contextBridge.exposeInMainWorld('settings', settingsApi);
 contextBridge.exposeInMainWorld('ai', aiApi);
+contextBridge.exposeInMainWorld('mcp', mcpApi);
 contextBridge.exposeInMainWorld('app', appApi);
 
 export type AuthApi = typeof authApi;
@@ -192,5 +218,6 @@ export type BoardsApi = typeof boardsApi;
 export type KanbanApi = typeof kanbanApi;
 export type SettingsApi = typeof settingsApi;
 export type AiApi = typeof aiApi;
+export type McpApi = typeof mcpApi;
 export type AppApi = typeof appApi;
 

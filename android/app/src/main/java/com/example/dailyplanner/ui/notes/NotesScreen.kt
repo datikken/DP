@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -41,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,7 +84,8 @@ fun NotesScreen(
     onUpdateNote: (String, String, String) -> Unit,
     onDelete: (Note) -> Unit,
     onSearchQueryChange: (String) -> Unit,
-    onAskAi: (String, String, String) -> Unit
+    onAskAi: (String, String, String) -> Unit,
+    onNoteScrollConsumed: () -> Unit
 ) {
     var showSearchList by remember { mutableStateOf(state.selectedNote == null) }
     val isWide = LocalConfiguration.current.screenWidthDp >= 720
@@ -94,7 +97,8 @@ fun NotesScreen(
                     state = state,
                     modifier = Modifier.width(320.dp).fillMaxHeight(),
                     onSelect = onSelect,
-                    onSearchQueryChange = onSearchQueryChange
+                    onSearchQueryChange = onSearchQueryChange,
+                    onScrollConsumed = onNoteScrollConsumed
                 )
                 VerticalDivider(color = Base700)
                 NoteDetail(
@@ -115,7 +119,8 @@ fun NotesScreen(
                             onSelect(noteId)
                             showSearchList = false
                         },
-                        onSearchQueryChange = onSearchQueryChange
+                        onSearchQueryChange = onSearchQueryChange,
+                        onScrollConsumed = onNoteScrollConsumed
                     )
                 } else {
                     NoteDetail(
@@ -141,8 +146,11 @@ private fun NoteList(
     state: AppUiState,
     modifier: Modifier = Modifier,
     onSelect: (String) -> Unit,
-    onSearchQueryChange: (String) -> Unit
+    onSearchQueryChange: (String) -> Unit,
+    onScrollConsumed: () -> Unit
 ) {
+    val listState = rememberLazyListState()
+
     Column(modifier.background(Base800)) {
         if (state.notes.isNotEmpty()) {
             NoteSearchField(query = state.noteSearchQuery, onQueryChange = onSearchQueryChange)
@@ -150,6 +158,18 @@ private fun NoteList(
         }
 
         val visible = state.visibleNotes
+
+        // When a note is created, scroll to its row once it's in the list.
+        val scrollTarget = state.noteScrollTargetId
+        LaunchedEffect(scrollTarget, visible) {
+            if (scrollTarget != null) {
+                val index = visible.indexOfFirst { it.id == scrollTarget }
+                if (index >= 0) {
+                    listState.scrollToItem(index)
+                    onScrollConsumed()
+                }
+            }
+        }
         when {
             state.notes.isEmpty() -> Box(
                 Modifier.fillMaxWidth().weight(1f),
@@ -175,7 +195,7 @@ private fun NoteList(
                     textAlign = TextAlign.Center
                 )
             }
-            else -> LazyColumn(Modifier.weight(1f)) {
+            else -> LazyColumn(Modifier.weight(1f), state = listState) {
                 items(visible, key = { it.id }) { note ->
                     NoteRow(
                         note = note,

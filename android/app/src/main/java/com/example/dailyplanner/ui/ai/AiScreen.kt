@@ -1,8 +1,11 @@
 package com.example.dailyplanner.ui.ai
 
+import android.graphics.BitmapFactory
+import android.util.Base64
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +55,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
@@ -168,8 +173,10 @@ fun AiScreen(
             value = composerText,
             onValueChange = { composerText = it },
             attachments = state.attachments,
+            imageAttachments = state.imageAttachments,
             onAttach = { filePicker.launch("*/*") },
             onRemoveAttachment = viewModel::removeAttachment,
+            onRemoveImage = viewModel::removeImageAttachment,
             streaming = state.streaming,
             onSend = {
                 viewModel.send(composerText)
@@ -361,7 +368,7 @@ private fun MessageBubble(
     onUpdateSourceNote: ((String) -> Unit)?
 ) {
     when (message.role) {
-        "user" -> UserBubble(message.content)
+        "user" -> UserBubble(message.content, message.images)
         "tool" -> ToolChip(message.toolName ?: "tool", running = false)
         else -> Column(Modifier.fillMaxWidth()) {
             Box(
@@ -396,12 +403,25 @@ private fun MessageBubble(
 }
 
 @Composable
-private fun UserBubble(content: String) {
+private fun UserBubble(content: String, images: List<String>) {
     val parsed = remember(content) { AttachmentFormat.parse(content) }
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.End
     ) {
+        images.forEach { dataUrl ->
+            val bitmap = rememberImageBitmap(dataUrl)
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = "Attached photo",
+                    modifier = Modifier
+                        .padding(bottom = 4.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Base700)
+                )
+            }
+        }
         parsed.attachmentNames.forEach { name ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -438,6 +458,16 @@ private fun UserBubble(content: String) {
             }
         }
     }
+}
+
+/** Decodes a base64 image data URL into a bitmap for display. */
+@Composable
+private fun rememberImageBitmap(dataUrl: String): ImageBitmap? = remember(dataUrl) {
+    runCatching {
+        val base64 = dataUrl.substringAfter("base64,", "")
+        val bytes = Base64.decode(base64, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+    }.getOrNull()
 }
 
 @Composable
@@ -527,8 +557,10 @@ private fun ComposerBar(
     value: String,
     onValueChange: (String) -> Unit,
     attachments: List<AiAttachment>,
+    imageAttachments: List<AiImageAttachment>,
     onAttach: () -> Unit,
     onRemoveAttachment: (Int) -> Unit,
+    onRemoveImage: (Int) -> Unit,
     streaming: Boolean,
     onSend: () -> Unit,
     onStop: () -> Unit
@@ -536,10 +568,17 @@ private fun ComposerBar(
     Column(
         Modifier.fillMaxWidth().background(Base800).padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
+        if (imageAttachments.isNotEmpty()) {
+            imageAttachments.forEachIndexed { index, image ->
+                ImageAttachmentChip(image.name, image.dataUrl, onRemove = { onRemoveImage(index) })
+            }
+        }
         if (attachments.isNotEmpty()) {
             attachments.forEachIndexed { index, attachment ->
                 AttachmentChip(attachment.name, onRemove = { onRemoveAttachment(index) })
             }
+        }
+        if (imageAttachments.isNotEmpty() || attachments.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -576,6 +615,54 @@ private fun ComposerBar(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ImageAttachmentChip(name: String, dataUrl: String, onRemove: () -> Unit) {
+    val bitmap = rememberImageBitmap(dataUrl)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 4.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Base700)
+            .padding(start = 10.dp, top = 6.dp, bottom = 6.dp, end = 8.dp)
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = null,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(6.dp))
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Default.AttachFile,
+                contentDescription = null,
+                tint = BrandLight,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = name,
+            color = Slate200,
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            imageVector = Icons.Default.Close,
+            contentDescription = "Remove photo",
+            tint = Slate400,
+            modifier = Modifier
+                .size(18.dp)
+                .clickable(onClick = onRemove)
+        )
     }
 }
 

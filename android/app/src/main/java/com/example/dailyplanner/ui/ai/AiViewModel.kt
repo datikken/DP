@@ -2,8 +2,11 @@ package com.example.dailyplanner.ui.ai
 
 import android.app.Application
 import android.content.ContentResolver
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Base64
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.dailyplanner.ai.AgentLoop
@@ -13,12 +16,16 @@ import com.example.dailyplanner.ai.AiSettingsStore
 import com.example.dailyplanner.ai.ApiMessage
 import com.example.dailyplanner.ai.AttachmentFormat
 import com.example.dailyplanner.ai.DeepSeekLlmClient
+import com.example.dailyplanner.ai.McpSettingsStore
 import com.example.dailyplanner.ai.SystemPromptBuilder
 import com.example.dailyplanner.ai.ToolCall
 import com.example.dailyplanner.ai.ToolExecutor
 import com.example.dailyplanner.ai.ToolRegistry
+import com.example.dailyplanner.ai.aiModelSupportsVision
+import com.example.dailyplanner.ai.buildMcpAgentTools
 import com.example.dailyplanner.ai.tools.linkTools
 import com.example.dailyplanner.ai.tools.noteTools
+import com.example.dailyplanner.ai.tools.webTools
 import com.example.dailyplanner.data.AiRepository
 import com.example.dailyplanner.data.LinkRepository
 import com.example.dailyplanner.data.NoteCreateInput
@@ -47,9 +54,17 @@ data class AiChatMessage(
     val id: String,
     val role: String,
     val content: String,
+    /** Attached-photo data URLs on a user message. */
+    val images: List<String> = emptyList(),
     val toolCalls: List<ToolCall> = emptyList(),
     val toolCallId: String? = null,
     val toolName: String? = null
+)
+
+/** A photo queued on the composer, pending send (downscaled data URL). */
+data class AiImageAttachment(
+    val name: String,
+    val dataUrl: String
 )
 
 /** Screen state for the AI workspace. */
@@ -61,6 +76,8 @@ data class AiUiState(
     val messages: List<AiChatMessage> = emptyList(),
     /** Text files attached to the outgoing message, pending send. */
     val attachments: List<AiAttachment> = emptyList(),
+    /** Photos attached to the outgoing message, pending send. */
+    val imageAttachments: List<AiImageAttachment> = emptyList(),
     val streaming: Boolean = false,
     val streamingText: String = "",
     val activeToolCall: ToolCall? = null,
@@ -73,6 +90,7 @@ data class AiUiState(
 class AiViewModel(app: Application) : AndroidViewModel(app) {
 
     private val settingsStore = AiSettingsStore(app)
+    private val mcpSettingsStore = McpSettingsStore(app)
     private val aiRepository = AiRepository(AppDatabase.get(app))
     private val linkRepository = LinkRepository(AppDatabase.get(app))
     private val llmClient = DeepSeekLlmClient()
@@ -187,29 +205,50 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.streaming) return
         val trimmed = text.trim()
         val attachments = _state.value.attachments
-        if (trimmed.isEmpty() && attachments.isEmpty()) return
+        val images = _state.value.imageAttachments.map { it.dataUrl }
+        if (trimmed.isEmpty() && attachments.isEmpty() && images.isEmpty()) return
         val userId = _state.value.userId ?: return
         if (_state.value.settings.apiKey.isBlank()) {
             _state.update { it.copy(error = "Add your DeepSeek API key in Settings first.") }
             return
         }
+        if (images.isNotEmpty() && !aiModelSupportsVision(_state.value.settings.model)) {
+            _state.update {
+                it.copy(
+                    error = "Photos need a vision model. Select \"deepseek-flash\" in Settings → DeepSeek AI."
+                )
+            }
+            return
+        }
 
         runJob?.cancel()
         val combined = AttachmentFormat.combine(trimmed, attachments)
-        val titleBasis = trimmed.ifEmpty { attachments.firstOrNull()?.name ?: "File" }
-        _state.update { it.copy(attachments = emptyList()) }
-        runJob = viewModelScope.launch { sendInternal(userId, combined, titleBasis = titleBasis) }
+        val titleBasis = trimmed.ifEmpty {
+            attachments.firstOrNull()?.name
+                ?: _state.value.imageAttachments.firstOrNull()?.name
+                ?: "Photo"
+        }
+        _state.update { it.copy(attachments = emptyList(), imageAttachments = emptyList()) }
+        runJob = viewModelScope.launch {
+            sendInternal(userId, combined, images = images, titleBasis = titleBasis)
+        }
     }
 
     // ---- File attachments ----
 
-    /** Reads a user-picked text file and queues it as an attachment. */
+    /**
+     * Reads a user-picked file and queues it, routing by type: images become
+     * photo attachments, text is inlined, and other binary files are carried as
+     * base64 data URLs. Only the 10 MB size cap rejects a file.
+     */
     fun attachFile(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             val result = readAttachment(uri)
             _state.update {
                 when (result) {
-                    is AttachmentResult.Success -> it.copy(attachments = it.attachments + result.attachment)
+                    is AttachmentResult.Text -> it.copy(attachments = it.attachments + result.attachment)
+                    is AttachmentResult.Image ->
+                        it.copy(imageAttachments = it.imageAttachments + result.attachment)
                     is AttachmentResult.Failure -> it.copy(error = result.message)
                 }
             }
@@ -219,6 +258,12 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
     fun removeAttachment(index: Int) {
         _state.update { current ->
             current.copy(attachments = current.attachments.filterIndexed { i, _ -> i != index })
+        }
+    }
+
+    fun removeImageAttachment(index: Int) {
+        _state.update { current ->
+            current.copy(imageAttachments = current.imageAttachments.filterIndexed { i, _ -> i != index })
         }
     }
 
@@ -338,6 +383,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun sendInternal(
         userId: String,
         content: String,
+        images: List<String> = emptyList(),
         titleOverride: String? = null,
         sourceNoteId: String? = null,
         titleBasis: String? = null
@@ -364,6 +410,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
             conversationId = conversationId,
             role = "user",
             content = content,
+            images = imagesToJson(images),
             toolCalls = null,
             toolCallId = null,
             toolName = null,
@@ -391,7 +438,12 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
     ) {
         val settings = _state.value.settings
         val executor = ToolExecutor(
-            ToolRegistry(linkTools(userId, linkRepository) + noteTools(userId, linkRepository)),
+            ToolRegistry(
+                linkTools(userId, linkRepository) +
+                    noteTools(userId, linkRepository) +
+                    webTools() +
+                    buildMcpAgentTools(mcpSettingsStore)
+            ),
             readOnly = { _state.value.settings.readOnly }
         )
         val loop = AgentLoop(llmClient, executor, SystemPromptBuilder())
@@ -411,6 +463,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
                         conversationId = conversationId,
                         role = "assistant",
                         content = content,
+                        images = null,
                         toolCalls = toolCallsToJson(toolCalls),
                         toolCallId = null,
                         toolName = null,
@@ -430,6 +483,7 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
                         conversationId = conversationId,
                         role = "tool",
                         content = result,
+                        images = null,
                         toolCalls = null,
                         toolCallId = call.id,
                         toolName = call.name,
@@ -469,7 +523,8 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private sealed interface AttachmentResult {
-        data class Success(val attachment: AiAttachment) : AttachmentResult
+        data class Text(val attachment: AiAttachment) : AttachmentResult
+        data class Image(val attachment: AiImageAttachment) : AttachmentResult
         data class Failure(val message: String) : AttachmentResult
     }
 
@@ -482,20 +537,69 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
             val bytes = input.use { readBounded(it, MAX_ATTACHMENT_BYTES + 1) }
             if (bytes.size > MAX_ATTACHMENT_BYTES) {
                 return AttachmentResult.Failure(
-                    "That file is too large (limit ${MAX_ATTACHMENT_BYTES / 1024} KB)."
+                    "That file is too large (limit ${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB)."
                 )
             }
+
+            // Route by type: image → vision; text → inline; other binary → base64.
+            val mime = resolver.getType(uri)?.lowercase()
+            val imageMime = mime?.takeIf { it.startsWith("image/") } ?: sniffImageMime(bytes)
+            if (imageMime != null) {
+                if (_state.value.imageAttachments.size >= MAX_IMAGE_ATTACHMENTS) {
+                    return AttachmentResult.Failure(
+                        "You can attach up to $MAX_IMAGE_ATTACHMENTS photos per message."
+                    )
+                }
+                val dataUrl = compressImage(bytes)
+                    ?: return AttachmentResult.Failure("That file is not a valid image.")
+                return AttachmentResult.Image(AiImageAttachment(name, dataUrl))
+            }
+
             val content = bytes.decodeToString()
-            if (content.isBlank()) {
-                return AttachmentResult.Failure("That file is empty.")
-            }
             if (looksBinary(bytes, content)) {
-                return AttachmentResult.Failure("Only text files can be attached — DeepSeek is text-only.")
+                val dataUrl = "data:${mime ?: "application/octet-stream"};base64," +
+                    Base64.encodeToString(bytes, Base64.NO_WRAP)
+                return AttachmentResult.Text(AiAttachment(name, dataUrl))
             }
-            AttachmentResult.Success(AiAttachment(name, content))
+            AttachmentResult.Text(AiAttachment(name, content))
         } catch (e: Exception) {
             AttachmentResult.Failure(e.message ?: "Could not read the file.")
         }
+    }
+
+    /** Detects an image's MIME from magic bytes, or null when not a known image. */
+    private fun sniffImageMime(bytes: ByteArray): String? = when {
+        bytes.size >= 4 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
+            bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte() -> "image/png"
+        bytes.size >= 4 && bytes[0] == 0x47.toByte() && bytes[1] == 0x49.toByte() &&
+            bytes[2] == 0x46.toByte() && bytes[3] == 0x38.toByte() -> "image/gif"
+        bytes.size >= 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() &&
+            bytes[2] == 0xFF.toByte() -> "image/jpeg"
+        bytes.size >= 12 && String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" &&
+            String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP" -> "image/webp"
+        else -> null
+    }
+
+    /**
+     * Normalises an image into a compact data URL: small images pass through
+     * unchanged; larger ones are downscaled to a 2048px longest side and
+     * re-encoded as JPEG.
+     */
+    private fun compressImage(bytes: ByteArray): String? {
+        val mime = sniffImageMime(bytes) ?: "image/jpeg"
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        if (bmp.width <= MAX_IMAGE_DIMENSION && bmp.height <= MAX_IMAGE_DIMENSION &&
+            bytes.size <= MAX_IMAGE_KEEP_BYTES
+        ) {
+            return "data:$mime;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+        }
+        val scale = minOf(1f, MAX_IMAGE_DIMENSION.toFloat() / maxOf(bmp.width, bmp.height))
+        val targetW = maxOf(1, (bmp.width * scale).toInt())
+        val targetH = maxOf(1, (bmp.height * scale).toInt())
+        val scaled = Bitmap.createScaledBitmap(bmp, targetW, targetH, true)
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 90, out)
+        return "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
     private fun queryDisplayName(resolver: ContentResolver, uri: Uri): String {
@@ -534,7 +638,10 @@ class AiViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
-        private const val MAX_ATTACHMENT_BYTES = 128 * 1024
+        private const val MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+        private const val MAX_IMAGE_ATTACHMENTS = 4
+        private const val MAX_IMAGE_DIMENSION = 2048
+        private const val MAX_IMAGE_KEEP_BYTES = 4 * 1024 * 1024
     }
 }
 
@@ -544,6 +651,7 @@ private fun MessageEntity.toUiMessage(): AiChatMessage = AiChatMessage(
     id = id,
     role = role,
     content = content,
+    images = imagesFromJson(images),
     toolCalls = toolCallsFromJson(toolCalls),
     toolCallId = toolCallId,
     toolName = toolName
@@ -552,9 +660,27 @@ private fun MessageEntity.toUiMessage(): AiChatMessage = AiChatMessage(
 private fun AiChatMessage.toApiMessage(): ApiMessage = ApiMessage(
     role = role,
     content = content,
+    images = images.ifEmpty { null },
     toolCalls = toolCalls.ifEmpty { null },
     toolCallId = toolCallId
 )
+
+private fun imagesToJson(images: List<String>): String? {
+    if (images.isEmpty()) return null
+    val array = JSONArray()
+    images.forEach { array.put(it) }
+    return array.toString()
+}
+
+private fun imagesFromJson(json: String?): List<String> {
+    if (json.isNullOrBlank()) return emptyList()
+    return runCatching {
+        val array = JSONArray(json)
+        (0 until array.length()).mapNotNull { i ->
+            array.optString(i, "").takeIf { it.isNotEmpty() }
+        }
+    }.getOrDefault(emptyList())
+}
 
 private fun toolCallsToJson(calls: List<ToolCall>): String? {
     if (calls.isEmpty()) return null

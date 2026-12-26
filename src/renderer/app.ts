@@ -13,13 +13,14 @@ import type {
   Link,
   LinkCreateInput,
   LinkUpdateInput,
+  McpServerConfig,
   Note,
   NoteCreateInput,
   NoteStatus,
   NoteUpdateInput,
   ToolCall,
 } from '../types';
-import { AI_MODEL_DEFAULT, NOTE_CONTENT_MAX } from '../types';
+import { AI_MODEL_DEFAULT, NOTE_CONTENT_MAX, aiModelSupportsVision } from '../types';
 import { validateUrl } from '../validation';
 
 /**
@@ -101,6 +102,10 @@ let aiSettings: AiSettings = {
   temperature: 0.7,
   readOnly: false,
 };
+
+// MCP state
+let mcpServers: McpServerConfig[] = [];
+let editingMcpServerId: string | null = null;
 let conversations: Conversation[] = [];
 let activeConversationId: string | null = null;
 let aiMessages: AiMessage[] = [];
@@ -112,6 +117,8 @@ let aiStreamingText = '';
 let aiActiveToolCall: ToolCall | null = null;
 /** Text files queued on the composer, pending send. */
 let aiAttachments: Array<{ name: string; content: string }> = [];
+/** Photos queued on the composer, pending send (downscaled data URLs). */
+let aiImageAttachments: Array<{ name: string; dataUrl: string }> = [];
 let aiError: string | null = null;
 /** Set once conversations/settings have been loaded for this session. */
 let aiLoaded = false;
@@ -125,6 +132,8 @@ let activeBoardId: string | null = null;
 /** Board being dragged for a reorder. */
 let draggingBoardId: string | null = null;
 let kanbanColumns: KanbanColumn[] = [];
+/** Columns archived from the current board; kept in the DB but hidden. */
+let archivedColumns: KanbanColumn[] = [];
 let kanbanSearch = '';
 /** Column being dragged for a reorder. */
 let draggingColumnId: string | null = null;
@@ -252,6 +261,7 @@ const aiConversationTitle = $<HTMLElement>('ai-conversation-title');
 const aiConversationActions = $<HTMLElement>('ai-conversation-actions');
 const aiRenameBtn = $<HTMLButtonElement>('ai-rename-btn');
 const aiDeleteBtn = $<HTMLButtonElement>('ai-delete-btn');
+const aiCopyContextBtn = $<HTMLButtonElement>('ai-copy-context-btn');
 const aiMessagesEl = $<HTMLElement>('ai-messages');
 const aiMissingKey = $<HTMLElement>('ai-missing-key');
 const aiEmpty = $<HTMLElement>('ai-empty');
@@ -275,10 +285,32 @@ const aiReadonly = $<HTMLInputElement>('ai-readonly');
 const aiTemperature = $<HTMLInputElement>('ai-temperature');
 const aiTemperatureValue = $<HTMLSpanElement>('ai-temperature-value');
 
+// MCP servers (inside the settings view)
+const mcpServerList = $<HTMLDivElement>('mcp-server-list');
+const mcpNameInput = $<HTMLInputElement>('mcp-name');
+const mcpTransport = $<HTMLSelectElement>('mcp-transport');
+const mcpStdioFields = $<HTMLDivElement>('mcp-stdio-fields');
+const mcpHttpFields = $<HTMLDivElement>('mcp-http-fields');
+const mcpCommandInput = $<HTMLInputElement>('mcp-command');
+const mcpArgsInput = $<HTMLInputElement>('mcp-args');
+const mcpUrlInput = $<HTMLInputElement>('mcp-url');
+const mcpHeadersInput = $<HTMLTextAreaElement>('mcp-headers');
+const mcpReadonly = $<HTMLInputElement>('mcp-readonly');
+const mcpSaveBtn = $<HTMLButtonElement>('mcp-save-btn');
+const mcpTestBtn = $<HTMLButtonElement>('mcp-test-btn');
+const mcpClearBtn = $<HTMLButtonElement>('mcp-clear-btn');
+const mcpFormError = $<HTMLParagraphElement>('mcp-form-error');
+
 // Kanban view
 const kanbanView = $<HTMLElement>('kanban-view');
 const kanbanBoardBar = $<HTMLElement>('kanban-board-bar');
 const kanbanBoard = $<HTMLElement>('kanban-board');
+
+// Kanban archived columns modal
+const kanbanArchivedModal = $<HTMLDivElement>('kanban-archived-modal');
+const kanbanArchivedList = $<HTMLDivElement>('kanban-archived-list');
+const kanbanArchivedEmpty = $<HTMLParagraphElement>('kanban-archived-empty');
+const kanbanArchivedCloseBtn = $<HTMLButtonElement>('kanban-archived-close-btn');
 
 // Note status controls
 const noteDetailStatus = $<HTMLSelectElement>('note-detail-status');
@@ -306,6 +338,122 @@ const boardNameInput = $<HTMLInputElement>('board-name');
 const boardFormError = $<HTMLParagraphElement>('board-form-error');
 const boardCancelBtn = $<HTMLButtonElement>('board-cancel-btn');
 const boardSaveBtn = $<HTMLButtonElement>('board-save-btn');
+
+// ---------------------------------------------------------------------------
+// Custom confirm / prompt dialogs (replace window.confirm / window.prompt)
+// ---------------------------------------------------------------------------
+
+const confirmModal = $<HTMLDivElement>('confirm-modal');
+const confirmTitleEl = $<HTMLHeadingElement>('confirm-title');
+const confirmMessageEl = $<HTMLParagraphElement>('confirm-message');
+const confirmCancelBtn = $<HTMLButtonElement>('confirm-cancel-btn');
+const confirmOkBtn = $<HTMLButtonElement>('confirm-ok-btn');
+
+const promptModal = $<HTMLDivElement>('prompt-modal');
+const promptTitleEl = $<HTMLHeadingElement>('prompt-title');
+const promptInput = $<HTMLInputElement>('prompt-input');
+const promptCancelBtn = $<HTMLButtonElement>('prompt-cancel-btn');
+const promptOkBtn = $<HTMLButtonElement>('prompt-ok-btn');
+
+const CONFIRM_OK_DEFAULT_CLASS =
+  'rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-black transition hover:bg-brand-dark';
+const CONFIRM_OK_DANGER_CLASS =
+  'rounded-lg bg-red-500/20 px-4 py-2 text-sm font-semibold text-red-400 transition hover:bg-red-500/30';
+
+function showDialog(el: HTMLElement): void {
+  el.classList.remove('hidden');
+  el.classList.add('flex');
+}
+
+function hideDialog(el: HTMLElement): void {
+  el.classList.add('hidden');
+  el.classList.remove('flex');
+}
+
+interface ConfirmOptions {
+  title?: string;
+  message: string;
+  okLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+}
+
+function showConfirm(options: ConfirmOptions): Promise<boolean> {
+  return new Promise((resolve) => {
+    confirmTitleEl.textContent = options.title ?? 'Confirm';
+    confirmMessageEl.textContent = options.message;
+    confirmOkBtn.textContent = options.okLabel ?? 'OK';
+    confirmCancelBtn.textContent = options.cancelLabel ?? 'Cancel';
+    confirmOkBtn.className = options.danger ? CONFIRM_OK_DANGER_CLASS : CONFIRM_OK_DEFAULT_CLASS;
+
+    let done = false;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(false);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        finish(true);
+      }
+    };
+    const finish = (value: boolean) => {
+      if (done) return;
+      done = true;
+      hideDialog(confirmModal);
+      document.removeEventListener('keydown', onKey, true);
+      resolve(value);
+    };
+
+    confirmOkBtn.onclick = () => finish(true);
+    confirmCancelBtn.onclick = () => finish(false);
+    document.addEventListener('keydown', onKey, true);
+    showDialog(confirmModal);
+    confirmOkBtn.focus();
+  });
+}
+
+interface PromptOptions {
+  title?: string;
+  value?: string;
+  placeholder?: string;
+  okLabel?: string;
+  cancelLabel?: string;
+}
+
+function showPrompt(options: PromptOptions): Promise<string | null> {
+  return new Promise((resolve) => {
+    promptTitleEl.textContent = options.title ?? 'Rename';
+    promptInput.value = options.value ?? '';
+    promptInput.placeholder = options.placeholder ?? '';
+    promptOkBtn.textContent = options.okLabel ?? 'OK';
+    promptCancelBtn.textContent = options.cancelLabel ?? 'Cancel';
+
+    let done = false;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(null);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        finish(promptInput.value);
+      }
+    };
+    const finish = (value: string | null) => {
+      if (done) return;
+      done = true;
+      hideDialog(promptModal);
+      document.removeEventListener('keydown', onKey, true);
+      resolve(value);
+    };
+
+    promptOkBtn.onclick = () => finish(promptInput.value);
+    promptCancelBtn.onclick = () => finish(null);
+    document.addEventListener('keydown', onKey, true);
+    showDialog(promptModal);
+    promptInput.focus();
+    promptInput.select();
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Formatting helpers
@@ -341,6 +489,32 @@ function setMessage(text: string, type: 'error' | 'success' | '' = ''): void {
 }
 
 messageCloseEl.addEventListener('click', clearMessage);
+
+/**
+ * Renders an inline form error with a dismiss (✕) button. Every error across
+ * the app goes through a dismissible surface: the toast (`setMessage`), the AI
+ * banner (`renderAiError`), and these inline form errors (`setFormError`).
+ */
+function setFormError(el: HTMLElement, message: string): void {
+  el.innerHTML = '';
+  el.classList.add('flex', 'items-center', 'gap-2');
+  if (!message) return;
+
+  const text = document.createElement('span');
+  text.className = 'flex-1';
+  text.textContent = message;
+
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.title = 'Dismiss';
+  close.setAttribute('aria-label', 'Dismiss message');
+  close.className =
+    'shrink-0 text-base leading-none text-red-400 transition hover:text-white';
+  close.textContent = '✕';
+  close.addEventListener('click', () => setFormError(el, ''));
+
+  el.append(text, close);
+}
 
 async function copyText(text: string, successMsg: string): Promise<void> {
   if (!text) {
@@ -529,6 +703,7 @@ function setMode(next: Mode): void {
 
 function setSettingsOpen(open: boolean): void {
   settingsOpen = open;
+  if (open) void loadMcpServers();
   renderModeChrome();
 }
 
@@ -2061,7 +2236,7 @@ function openLinkModal(link: Link | null): void {
   nameInput.value = link ? link.name ?? '' : '';
   httpStatusInput.value = link && link.http_status !== null ? String(link.http_status) : '';
   lastCheckInput.value = link ? toDatetimeLocal(link.last_check) : '';
-  formError.textContent = '';
+  setFormError(formError, '');
   metaFields.classList.toggle('hidden', !link);
   metaFields.classList.toggle('grid', Boolean(link));
   modal.classList.remove('hidden');
@@ -2083,11 +2258,11 @@ function parseHttpStatus(raw: string): number | null {
 
 async function handleLinkSubmit(e: Event): Promise<void> {
   e.preventDefault();
-  formError.textContent = '';
+  setFormError(formError, '');
 
   const urlCheck = validateUrl(urlInput.value);
   if (!urlCheck.ok) {
-    formError.textContent = urlCheck.error;
+    setFormError(formError, urlCheck.error);
     urlInput.focus();
     return;
   }
@@ -2117,10 +2292,10 @@ async function handleLinkSubmit(e: Event): Promise<void> {
       setMessage(editingId !== null ? 'Link updated.' : 'Link created.', 'success');
       await loadLinks();
     } else {
-      formError.textContent = res.error || 'Something went wrong.';
+      setFormError(formError, res.error || 'Something went wrong.');
     }
   } catch (err) {
-    formError.textContent = 'Something went wrong. Please try again.';
+    setFormError(formError, 'Something went wrong. Please try again.');
     console.error(err);
   } finally {
     saveBtn.disabled = false;
@@ -2129,7 +2304,7 @@ async function handleLinkSubmit(e: Event): Promise<void> {
 
 async function deleteLink(link: Link): Promise<void> {
   const label = link.name ? `link "${link.name}"` : `link "${link.url}"`;
-  if (!window.confirm(`Delete ${label}? This cannot be undone.`)) return;
+  if (!(await showConfirm({ message: `Delete ${label}? This cannot be undone.`, danger: true }))) return;
 
   const res = await window.links.remove(link.id);
   if (res.ok) {
@@ -2191,7 +2366,7 @@ function openFolderModal(
 ): void {
   folderIdInput.value = folderId ?? '';
   folderActionInput.value = action;
-  folderFormError.textContent = '';
+  setFormError(folderFormError, '');
 
   if (action === 'rename') {
     folderModalTitle.textContent = 'Rename Folder';
@@ -2229,7 +2404,7 @@ function closeFolderModal(): void {
 
 async function handleFolderSubmit(e: Event): Promise<void> {
   e.preventDefault();
-  folderFormError.textContent = '';
+  setFormError(folderFormError, '');
   const action = folderActionInput.value as FolderModalAction;
   const id = folderIdInput.value;
   const parentId = folderParentSelect.value || null;
@@ -2240,7 +2415,7 @@ async function handleFolderSubmit(e: Event): Promise<void> {
     if (action === 'rename') {
       const name = folderNameInput.value.trim();
       if (!name) {
-        folderFormError.textContent = 'Folder name is required.';
+        setFormError(folderFormError, 'Folder name is required.');
         return;
       }
       res = await window.folders.rename(id, name);
@@ -2249,7 +2424,7 @@ async function handleFolderSubmit(e: Event): Promise<void> {
     } else {
       const name = folderNameInput.value.trim();
       if (!name) {
-        folderFormError.textContent = 'Folder name is required.';
+        setFormError(folderFormError, 'Folder name is required.');
         return;
       }
       res = await window.folders.create(name, parentId);
@@ -2263,10 +2438,10 @@ async function handleFolderSubmit(e: Event): Promise<void> {
       );
       await loadFolders();
     } else {
-      folderFormError.textContent = res.error || 'Something went wrong.';
+      setFormError(folderFormError, res.error || 'Something went wrong.');
     }
   } catch (err) {
-    folderFormError.textContent = 'Something went wrong.';
+    setFormError(folderFormError, 'Something went wrong.');
     console.error(err);
   } finally {
     folderSaveBtn.disabled = false;
@@ -2280,7 +2455,7 @@ async function deleteFolderById(id: string): Promise<void> {
   const message = hasSubfolders
     ? `Delete folder "${folder.name}" and all its subfolders? Notes inside will be moved to Unfiled (not deleted).`
     : `Delete folder "${folder.name}"? Notes inside will be moved to Unfiled (not deleted).`;
-  if (!window.confirm(message)) return;
+  if (!(await showConfirm({ message, danger: true }))) return;
 
   try {
     const res = await window.folders.remove(id);
@@ -2304,6 +2479,26 @@ function selectNote(id: string): void {
   renderNoteDetail();
 }
 
+/**
+ * Makes a note's row visible in the sidebar list: expands any collapsed
+ * ancestor folders, then scrolls the row into view.
+ */
+function revealNoteInList(id: string): void {
+  const note = notes.find((n) => n.id === id);
+  if (!note) return;
+
+  let ancestor: string | null = note.folder_id;
+  let changed = false;
+  while (ancestor !== null) {
+    if (collapsedFolders.delete(ancestor)) changed = true;
+    ancestor = folders.find((f) => f.id === ancestor)?.parent_id ?? null;
+  }
+  if (changed) renderNotesSidebar();
+
+  const row = sidebarList.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`);
+  row?.scrollIntoView({ block: 'nearest' });
+}
+
 function isNoteModalOpen(): boolean {
   return !noteModal.classList.contains('hidden');
 }
@@ -2325,7 +2520,7 @@ function openNoteModal(
   noteStatusSelect.value = note ? note.status : 'active';
   noteModalColumnId = kanbanColumnId;
   noteModalBoardId = boardId;
-  noteFormError.textContent = '';
+  setFormError(noteFormError, '');
   updateNoteCharCount();
   noteModal.classList.remove('hidden');
   noteModal.classList.add('flex');
@@ -2339,17 +2534,17 @@ function closeNoteModal(): void {
 
 async function handleNoteSubmit(e: Event): Promise<void> {
   e.preventDefault();
-  noteFormError.textContent = '';
+  setFormError(noteFormError, '');
 
   const name = noteNameInput.value.trim();
   if (name === '') {
-    noteFormError.textContent = 'Note title is required.';
+    setFormError(noteFormError, 'Note title is required.');
     noteNameInput.focus();
     return;
   }
   const content = noteContentInput.value;
   if (content.length > NOTE_CONTENT_MAX) {
-    noteFormError.textContent = 'Note content is too long.';
+    setFormError(noteFormError, 'Note content is too long.');
     return;
   }
 
@@ -2381,11 +2576,12 @@ async function handleNoteSubmit(e: Event): Promise<void> {
       setMessage(editingId !== null ? 'Note saved.' : 'Note created.', 'success');
       await loadNotes();
       if (mode === 'kanban') renderKanban();
+      else if (editingId === null) revealNoteInList(res.note.id);
     } else {
-      noteFormError.textContent = res.error || 'Something went wrong.';
+      setFormError(noteFormError, res.error || 'Something went wrong.');
     }
   } catch (err) {
-    noteFormError.textContent = 'Something went wrong. Please try again.';
+    setFormError(noteFormError, 'Something went wrong. Please try again.');
     console.error(err);
   } finally {
     noteSaveBtn.disabled = false;
@@ -2394,7 +2590,7 @@ async function handleNoteSubmit(e: Event): Promise<void> {
 
 async function deleteNote(note: Note): Promise<void> {
   const label = note.name ? `note "${note.name}"` : 'this note';
-  if (!window.confirm(`Delete ${label}? This cannot be undone.`)) return;
+  if (!(await showConfirm({ message: `Delete ${label}? This cannot be undone.`, danger: true }))) return;
 
   const res = await window.notes.remove(note.id);
   if (res.ok) {
@@ -2452,19 +2648,26 @@ async function loadBoards(): Promise<void> {
 }
 
 async function loadKanbanColumns(): Promise<void> {
+  archivedColumns = [];
   if (activeBoardId === null) {
     kanbanColumns = [];
     if (mode === 'kanban') renderKanban();
     return;
   }
   try {
-    const res = await window.kanban.list(activeBoardId);
+    const [res, archivedRes] = await Promise.all([
+      window.kanban.list(activeBoardId),
+      window.kanban.listArchived(activeBoardId),
+    ]);
     if (res.ok) {
       kanbanColumns = res.columns;
-      if (mode === 'kanban') renderKanban();
     } else {
       setMessage(res.error || 'Failed to load the board.', 'error');
     }
+    if (archivedRes.ok) {
+      archivedColumns = archivedRes.columns;
+    }
+    if (mode === 'kanban') renderKanban();
   } catch (err) {
     console.error('Failed to load kanban columns:', err);
   }
@@ -2633,11 +2836,14 @@ function makeKanbanColumn(column: KanbanColumn): HTMLElement {
   const renameBtn = makeColumnActionButton('✎', 'Rename column', () =>
     openKanbanColumnModal('rename', column.id)
   );
+  const archiveBtn = makeColumnActionButton('🗄', 'Archive column', () =>
+    void archiveKanbanColumnById(column.id)
+  );
   const deleteBtn = makeColumnActionButton('✕', 'Delete column', () =>
     void deleteKanbanColumnById(column.id)
   );
 
-  header.append(grip, title, count, addBtn, renameBtn, deleteBtn);
+  header.append(grip, title, count, addBtn, renameBtn, archiveBtn, deleteBtn);
   columnEl.appendChild(header);
 
   // Dragging the header reorders the column.
@@ -2851,6 +3057,17 @@ function renderBoardBar(): void {
   addBtn.textContent = '+ Board';
   addBtn.addEventListener('click', () => openBoardModal('create', null));
   kanbanBoardBar.appendChild(addBtn);
+
+  if (archivedColumns.length > 0) {
+    const archivedBtn = document.createElement('button');
+    archivedBtn.type = 'button';
+    archivedBtn.className =
+      'flex h-8 shrink-0 items-center gap-1 rounded-lg bg-base-700 px-3 text-sm font-semibold text-slate-300 transition hover:bg-base-600';
+    archivedBtn.textContent = `🗄 Archived (${archivedColumns.length})`;
+    archivedBtn.title = 'View archived columns';
+    archivedBtn.addEventListener('click', () => openArchivedColumnsModal());
+    kanbanBoardBar.appendChild(archivedBtn);
+  }
 }
 
 function makeBoardChip(board: Board): HTMLElement {
@@ -2948,6 +3165,7 @@ async function reorderBoardDrop(targetId: string, before: boolean): Promise<void
 function selectBoard(id: string): void {
   if (id === activeBoardId) return;
   activeBoardId = id;
+  archivedColumns = [];
   renderBoardBar();
   void loadKanbanColumns();
 }
@@ -2955,7 +3173,7 @@ function selectBoard(id: string): void {
 function openBoardModal(action: BoardModalAction, boardId: string | null): void {
   boardIdInput.value = boardId ?? '';
   boardActionInput.value = action;
-  boardFormError.textContent = '';
+  setFormError(boardFormError, '');
   boardNameInput.value = '';
   boardModalTitle.textContent = action === 'create' ? 'New Board' : 'Rename Board';
   if (action === 'rename' && boardId) {
@@ -2974,13 +3192,13 @@ function closeBoardModal(): void {
 
 async function handleBoardSubmit(e: Event): Promise<void> {
   e.preventDefault();
-  boardFormError.textContent = '';
+  setFormError(boardFormError, '');
   const action = boardActionInput.value as BoardModalAction;
   const id = boardIdInput.value;
   const name = boardNameInput.value.trim();
 
   if (!name) {
-    boardFormError.textContent = 'Board name is required.';
+    setFormError(boardFormError, 'Board name is required.');
     return;
   }
 
@@ -3001,10 +3219,10 @@ async function handleBoardSubmit(e: Event): Promise<void> {
       if (action === 'create') activeBoardId = res.board.id;
       await loadBoards();
     } else {
-      boardFormError.textContent = res.error || 'Something went wrong.';
+      setFormError(boardFormError, res.error || 'Something went wrong.');
     }
   } catch (err) {
-    boardFormError.textContent = 'Something went wrong.';
+    setFormError(boardFormError, 'Something went wrong.');
     console.error(err);
   } finally {
     boardSaveBtn.disabled = false;
@@ -3015,9 +3233,10 @@ async function deleteBoardById(id: string): Promise<void> {
   const board = boards.find((b) => b.id === id);
   if (!board) return;
   if (
-    !window.confirm(
-      `Delete board "${board.name}"? Its columns are removed and its notes are detached (not deleted).`
-    )
+    !(await showConfirm({
+      message: `Delete board "${board.name}"? Its columns are removed and its notes are detached (not deleted).`,
+      danger: true,
+    }))
   ) {
     return;
   }
@@ -3048,7 +3267,7 @@ function openKanbanColumnModal(
 ): void {
   kanbanColumnIdInput.value = columnId ?? '';
   kanbanColumnActionInput.value = action;
-  kanbanColumnFormError.textContent = '';
+  setFormError(kanbanColumnFormError, '');
   kanbanColumnNameInput.value = '';
   kanbanColumnModalTitle.textContent = action === 'create' ? 'New Column' : 'Rename Column';
   if (action === 'rename' && columnId) {
@@ -3067,18 +3286,18 @@ function closeKanbanColumnModal(): void {
 
 async function handleKanbanColumnSubmit(e: Event): Promise<void> {
   e.preventDefault();
-  kanbanColumnFormError.textContent = '';
+  setFormError(kanbanColumnFormError, '');
   const action = kanbanColumnActionInput.value as KanbanColumnModalAction;
   const id = kanbanColumnIdInput.value;
   const name = kanbanColumnNameInput.value.trim();
 
   if (!name) {
-    kanbanColumnFormError.textContent = 'Column name is required.';
+    setFormError(kanbanColumnFormError, 'Column name is required.');
     return;
   }
 
   if (action === 'create' && activeBoardId === null) {
-    kanbanColumnFormError.textContent = 'Create a board first.';
+    setFormError(kanbanColumnFormError, 'Create a board first.');
     return;
   }
 
@@ -3098,10 +3317,10 @@ async function handleKanbanColumnSubmit(e: Event): Promise<void> {
       setMessage(action === 'create' ? 'Column created.' : 'Column renamed.', 'success');
       await loadKanbanColumns();
     } else {
-      kanbanColumnFormError.textContent = res.error || 'Something went wrong.';
+      setFormError(kanbanColumnFormError, res.error || 'Something went wrong.');
     }
   } catch (err) {
-    kanbanColumnFormError.textContent = 'Something went wrong.';
+    setFormError(kanbanColumnFormError, 'Something went wrong.');
     console.error(err);
   } finally {
     kanbanColumnSaveBtn.disabled = false;
@@ -3111,7 +3330,12 @@ async function handleKanbanColumnSubmit(e: Event): Promise<void> {
 async function deleteKanbanColumnById(id: string): Promise<void> {
   const column = kanbanColumns.find((c) => c.id === id);
   if (!column) return;
-  if (!window.confirm(`Delete column "${column.name}"? Its notes move back to the Backlog (not deleted).`)) {
+  if (
+    !(await showConfirm({
+      message: `Delete column "${column.name}"? Its notes move back to the Backlog (not deleted).`,
+      danger: true,
+    }))
+  ) {
     return;
   }
 
@@ -3129,6 +3353,127 @@ async function deleteKanbanColumnById(id: string): Promise<void> {
   }
 }
 
+// ---- Kanban column archiving ----
+
+async function archiveKanbanColumnById(id: string): Promise<void> {
+  const column = kanbanColumns.find((c) => c.id === id);
+  if (!column) return;
+  const noteCount = notes.filter((n) => n.kanban_column_id === id).length;
+  if (
+    !(await showConfirm({
+      message: `Archive column "${column.name}"${
+        noteCount > 0 ? ` with ${noteCount} note${noteCount === 1 ? '' : 's'}` : ''
+      }?\n\nThe column and its notes stay in the database but are hidden from the board.`,
+    }))
+  ) {
+    return;
+  }
+
+  try {
+    const res = await window.kanban.archive(id);
+    if (res.ok) {
+      setMessage('Column archived.', 'success');
+      await loadKanbanColumns();
+    } else {
+      setMessage(res.error || 'Could not archive the column.', 'error');
+    }
+  } catch (err) {
+    setMessage('Could not archive the column.', 'error');
+    console.error(err);
+  }
+}
+
+async function unarchiveKanbanColumnById(id: string): Promise<void> {
+  const column = archivedColumns.find((c) => c.id === id);
+  if (!column) return;
+
+  try {
+    const res = await window.kanban.unarchive(id);
+    if (res.ok) {
+      setMessage(`Column "${column.name}" restored.`, 'success');
+      await loadKanbanColumns();
+      renderArchivedColumnsModal();
+    } else {
+      setMessage(res.error || 'Could not restore the column.', 'error');
+    }
+  } catch (err) {
+    setMessage('Could not restore the column.', 'error');
+    console.error(err);
+  }
+}
+
+async function deleteArchivedColumnById(id: string): Promise<void> {
+  const column = archivedColumns.find((c) => c.id === id);
+  if (!column) return;
+  if (
+    !(await showConfirm({
+      message: `Delete archived column "${column.name}"? Its notes move back to the Backlog (not deleted).`,
+      danger: true,
+    }))
+  ) {
+    return;
+  }
+
+  try {
+    const res = await window.kanban.remove(id);
+    if (res.ok) {
+      setMessage('Archived column deleted.', 'success');
+      await Promise.all([loadKanbanColumns(), loadNotes()]);
+      renderArchivedColumnsModal();
+    } else {
+      setMessage(res.error || 'Could not delete the column.', 'error');
+    }
+  } catch (err) {
+    setMessage('Could not delete the column.', 'error');
+    console.error(err);
+  }
+}
+
+function renderArchivedColumnsModal(): void {
+  kanbanArchivedList.innerHTML = '';
+
+  if (archivedColumns.length === 0) {
+    kanbanArchivedEmpty.classList.remove('hidden');
+    return;
+  }
+  kanbanArchivedEmpty.classList.add('hidden');
+
+  for (const column of archivedColumns) {
+    const row = document.createElement('div');
+    row.className =
+      'flex items-center gap-2 rounded-lg border border-base-600 bg-base-700 px-3 py-2';
+
+    const name = document.createElement('span');
+    name.className = 'min-w-0 flex-1 truncate text-sm font-semibold text-slate-200';
+    name.textContent = column.name;
+    name.title = column.name;
+
+    const noteCount = notes.filter((n) => n.kanban_column_id === column.id).length;
+    const count = document.createElement('span');
+    count.className = 'rounded bg-base-800 px-1.5 py-0.5 text-[10px] text-slate-400';
+    count.textContent = `${noteCount} note${noteCount === 1 ? '' : 's'}`;
+
+    const restoreBtn = makeColumnActionButton('↩', 'Restore column', () =>
+      void unarchiveKanbanColumnById(column.id)
+    );
+    const deleteBtn = makeColumnActionButton('✕', 'Delete column', () =>
+      void deleteArchivedColumnById(column.id)
+    );
+
+    row.append(name, count, restoreBtn, deleteBtn);
+    kanbanArchivedList.appendChild(row);
+  }
+}
+
+function openArchivedColumnsModal(): void {
+  renderArchivedColumnsModal();
+  showDialog(kanbanArchivedModal);
+}
+
+function closeArchivedColumnsModal(): void {
+  hideDialog(kanbanArchivedModal);
+}
+
 async function exportSqlBackup(): Promise<void> {
   try {
     const result = await window.settings.exportSql();
@@ -3144,9 +3489,10 @@ async function exportSqlBackup(): Promise<void> {
 }
 
 async function importSqlBackup(): Promise<void> {
-  const confirmed = window.confirm(
-    'Importing a SQL backup replaces all current accounts, links, and notes. Continue?'
-  );
+  const confirmed = await showConfirm({
+    message: 'Importing a SQL backup replaces all current accounts, links, and notes. Continue?',
+    danger: true,
+  });
   if (!confirmed) return;
 
   try {
@@ -3173,7 +3519,8 @@ async function importSqlBackup(): Promise<void> {
 // AI: chat workspace
 // ---------------------------------------------------------------------------
 
-const MAX_ATTACHMENT_BYTES = 128 * 1024;
+/** Hard cap on any single attachment (text file or photo): 10 MiB. */
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 const SPARKLE_SVG =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">' +
@@ -3291,6 +3638,210 @@ function renderAiSettings(): void {
   aiTemperatureValue.textContent = aiSettings.temperature.toFixed(1);
 }
 
+// ---- MCP servers (settings view) ----
+
+async function loadMcpServers(): Promise<void> {
+  try {
+    const res = await window.mcp.listServers();
+    if (res.ok) {
+      mcpServers = res.servers;
+      renderMcpServers();
+    }
+  } catch (err) {
+    console.error('Failed to load MCP servers:', err);
+  }
+}
+
+function renderMcpServers(): void {
+  mcpServerList.innerHTML = '';
+  if (mcpServers.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'text-sm text-slate-500';
+    empty.textContent = 'No MCP servers configured yet.';
+    mcpServerList.appendChild(empty);
+    return;
+  }
+  for (const server of mcpServers) {
+    mcpServerList.appendChild(makeMcpServerItem(server));
+  }
+}
+
+function mcpRowButton(label: string, title: string): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.title = title;
+  btn.textContent = label;
+  btn.className =
+    'shrink-0 rounded-md bg-base-600 px-2 py-1 text-xs font-semibold text-slate-200 transition hover:bg-base-500';
+  return btn;
+}
+
+function makeMcpServerItem(server: McpServerConfig): HTMLDivElement {
+  const row = document.createElement('div');
+  row.className =
+    'flex items-center gap-2 rounded-lg border border-base-600 bg-base-700/50 px-3 py-2';
+
+  const info = document.createElement('div');
+  info.className = 'min-w-0 flex-1';
+  const name = document.createElement('div');
+  name.className = 'truncate text-sm font-semibold text-slate-200';
+  name.textContent = server.name;
+  const meta = document.createElement('div');
+  meta.className = 'truncate text-xs text-slate-500';
+  meta.textContent = `${server.transport} · ${server.enabled ? 'enabled' : 'disabled'} · ${server.readOnly ? 'read-only' : 'writable'}`;
+  info.append(name, meta);
+
+  const toggle = mcpRowButton(server.enabled ? 'Disable' : 'Enable', server.enabled ? 'Disable server' : 'Enable server');
+  toggle.addEventListener('click', () => void setMcpEnabled(server, !server.enabled));
+
+  const test = mcpRowButton('Test', 'Test connection');
+  test.addEventListener('click', () => void testMcpServer(server));
+
+  const edit = mcpRowButton('Edit', 'Edit server');
+  edit.addEventListener('click', () => loadMcpServerIntoForm(server));
+
+  const del = mcpRowButton('Delete', 'Delete server');
+  del.className += ' hover:text-red-400';
+  del.addEventListener('click', () => void deleteMcpServer(server.id));
+
+  row.append(info, toggle, test, edit, del);
+  return row;
+}
+
+async function setMcpEnabled(server: McpServerConfig, enabled: boolean): Promise<void> {
+  const res = await window.mcp.saveServer({ ...server, enabled });
+  if (res.ok) {
+    await loadMcpServers();
+  } else {
+    setMcpFormError(res.error);
+  }
+}
+
+function quoteArg(arg: string): string {
+  return /[\s"]/.test(arg) ? `"${arg.replace(/"/g, '\\"')}"` : arg;
+}
+
+function parseArgsLine(line: string): string[] {
+  const args: string[] = [];
+  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(line)) !== null) {
+    args.push(match[1] ?? match[2] ?? match[3]);
+  }
+  return args;
+}
+
+function parseHeaders(text: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const line of text.split('\n')) {
+    const idx = line.indexOf(':');
+    if (idx <= 0) continue;
+    const name = line.slice(0, idx).trim();
+    const value = line.slice(idx + 1).trim();
+    if (name !== '' && value !== '') headers[name] = value;
+  }
+  return headers;
+}
+
+function mcpFormToServer(): McpServerConfig {
+  const transport = mcpTransport.value === 'http' ? 'http' : 'stdio';
+  return {
+    id: editingMcpServerId ?? '',
+    name: mcpNameInput.value.trim(),
+    transport,
+    command: transport === 'stdio' ? mcpCommandInput.value.trim() : undefined,
+    args: transport === 'stdio' ? parseArgsLine(mcpArgsInput.value) : undefined,
+    url: transport === 'http' ? mcpUrlInput.value.trim() : undefined,
+    headers: transport === 'http' ? parseHeaders(mcpHeadersInput.value) : undefined,
+    readOnly: mcpReadonly.checked,
+    enabled: true,
+  };
+}
+
+function loadMcpServerIntoForm(server: McpServerConfig): void {
+  editingMcpServerId = server.id;
+  mcpNameInput.value = server.name;
+  mcpTransport.value = server.transport;
+  mcpCommandInput.value = server.command ?? '';
+  mcpArgsInput.value = (server.args ?? []).map(quoteArg).join(' ');
+  mcpUrlInput.value = server.url ?? '';
+  mcpHeadersInput.value = Object.entries(server.headers ?? {})
+    .map(([k, v]) => `${k}: ${v}`)
+    .join('\n');
+  mcpReadonly.checked = server.readOnly;
+  mcpSaveBtn.textContent = 'Save server';
+  syncMcpTransportFields();
+  mcpNameInput.focus();
+}
+
+function clearMcpForm(): void {
+  editingMcpServerId = null;
+  mcpNameInput.value = '';
+  mcpTransport.value = 'stdio';
+  mcpCommandInput.value = '';
+  mcpArgsInput.value = '';
+  mcpUrlInput.value = '';
+  mcpHeadersInput.value = '';
+  mcpReadonly.checked = false;
+  mcpFormError.textContent = '';
+  mcpSaveBtn.textContent = 'Add server';
+  syncMcpTransportFields();
+}
+
+function syncMcpTransportFields(): void {
+  const isHttp = mcpTransport.value === 'http';
+  mcpStdioFields.classList.toggle('hidden', isHttp);
+  mcpHttpFields.classList.toggle('hidden', !isHttp);
+}
+
+function setMcpFormError(message: string): void {
+  mcpFormError.textContent = message;
+  mcpFormError.className = 'mt-2 min-h-[18px] text-sm text-red-400';
+}
+
+function setMcpFormInfo(message: string): void {
+  mcpFormError.textContent = message;
+  mcpFormError.className = 'mt-2 min-h-[18px] text-sm text-green-400';
+}
+
+async function saveMcpServer(): Promise<void> {
+  const server = mcpFormToServer();
+  if (server.name === '') {
+    setMcpFormError('A server name is required.');
+    return;
+  }
+  const res = await window.mcp.saveServer(server);
+  if (!res.ok) {
+    setMcpFormError(res.error);
+    return;
+  }
+  const wasEditing = editingMcpServerId !== null;
+  await loadMcpServers();
+  if (wasEditing) clearMcpForm();
+  setMcpFormInfo(`Saved "${res.server.name}".`);
+}
+
+async function testMcpServer(server: McpServerConfig): Promise<void> {
+  setMcpFormInfo('Connecting…');
+  const res = await window.mcp.testServer(server);
+  if (res.ok) {
+    const label = res.serverInfo?.name
+      ? ` (${res.serverInfo.name}${res.serverInfo.version ? ` ${res.serverInfo.version}` : ''})`
+      : '';
+    setMcpFormInfo(`Connected${label}: ${res.tools.length} tool(s) available.`);
+  } else {
+    setMcpFormError(res.error);
+  }
+}
+
+async function deleteMcpServer(id: string): Promise<void> {
+  const res = await window.mcp.deleteServer(id);
+  if (res.ok) {
+    if (editingMcpServerId === id) clearMcpForm();
+    await loadMcpServers();
+  }
+}
+
 // ---- Chat rendering ----
 
 function renderAi(): void {
@@ -3392,8 +3943,22 @@ function renderAiChat(): void {
 }
 
 function renderAiError(): void {
+  aiErrorEl.innerHTML = '';
   if (aiError) {
-    aiErrorEl.textContent = aiError;
+    const text = document.createElement('span');
+    text.className = 'flex-1';
+    text.textContent = aiError;
+
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.title = 'Dismiss';
+    close.setAttribute('aria-label', 'Dismiss message');
+    close.className =
+      'shrink-0 text-base leading-none text-red-300 transition hover:text-white';
+    close.textContent = '✕';
+    close.addEventListener('click', clearAiError);
+
+    aiErrorEl.append(text, close);
     aiErrorEl.classList.remove('hidden');
   } else {
     aiErrorEl.classList.add('hidden');
@@ -3422,15 +3987,26 @@ function renderAiMessages(): void {
 }
 
 function renderAiMessage(message: AiMessage): HTMLElement {
-  if (message.role === 'user') return makeUserBubble(message.content);
+  if (message.role === 'user') return makeUserBubble(message);
   if (message.role === 'tool') return makeToolChip(message.toolName ?? 'tool', false);
   return makeAssistantBubble(message);
 }
 
-function makeUserBubble(content: string): HTMLElement {
+function makeUserBubble(message: AiMessage): HTMLElement {
   const wrap = document.createElement('div');
   wrap.className = 'flex flex-col items-end';
-  const parsed = aiParse(content);
+
+  for (const url of message.images) {
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = 'Attached photo';
+    img.title = 'Attached photo';
+    img.className =
+      'mb-1 max-w-[70%] max-h-64 rounded-xl border border-base-600 object-contain';
+    wrap.appendChild(img);
+  }
+
+  const parsed = aiParse(message.content);
 
   for (const name of parsed.names) {
     const chip = document.createElement('div');
@@ -3564,10 +4140,44 @@ function makeAttachmentChip(
   return row;
 }
 
+function makeImageAttachmentChip(
+  attachment: { name: string; dataUrl: string },
+  index: number
+): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'flex items-center gap-2 rounded-lg bg-base-700 px-3 py-1.5';
+
+  const thumb = document.createElement('img');
+  thumb.src = attachment.dataUrl;
+  thumb.alt = '';
+  thumb.className = 'h-8 w-8 shrink-0 rounded object-cover';
+
+  const label = document.createElement('span');
+  label.className = 'flex-1 truncate text-xs text-slate-200';
+  label.textContent = attachment.name;
+
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.title = 'Remove photo';
+  remove.setAttribute('aria-label', 'Remove photo');
+  remove.className = 'text-slate-500 transition hover:text-slate-200';
+  remove.textContent = '✕';
+  remove.addEventListener('click', () => {
+    aiImageAttachments.splice(index, 1);
+    renderAiAttachments();
+  });
+
+  row.append(thumb, label, remove);
+  return row;
+}
+
 function renderAiAttachments(): void {
   aiAttachmentsEl.innerHTML = '';
   aiAttachments.forEach((attachment, index) => {
     aiAttachmentsEl.appendChild(makeAttachmentChip(attachment, index));
+  });
+  aiImageAttachments.forEach((attachment, index) => {
+    aiAttachmentsEl.appendChild(makeImageAttachmentChip(attachment, index));
   });
 }
 
@@ -3584,18 +4194,43 @@ function renderAiComposer(): void {
 function renderAiMarkdown(parent: HTMLElement, text: string): void {
   const lines = text.split('\n');
   let inCode = false;
+  let codeLang = '';
   const codeLines: string[] = [];
 
   const flushCode = () => {
     if (codeLines.length > 0) {
+      const code = codeLines.join('\n');
+
+      const wrapper = document.createElement('div');
+      wrapper.className = 'my-1 overflow-hidden rounded-lg border border-base-600 bg-base-900';
+
+      const header = document.createElement('div');
+      header.className =
+        'flex items-center justify-between border-b border-base-600 bg-base-800/60 px-3 py-1.5';
+      const langEl = document.createElement('span');
+      langEl.className = 'text-[11px] font-semibold uppercase tracking-wide text-slate-400';
+      langEl.textContent = codeLang || 'code';
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className =
+        'rounded-md px-2 py-0.5 text-[11px] font-semibold text-slate-300 transition hover:bg-base-700 hover:text-slate-100';
+      copyBtn.textContent = 'Copy';
+      copyBtn.title = 'Copy code';
+      copyBtn.setAttribute('aria-label', 'Copy code');
+      copyBtn.addEventListener('click', () => void copyText(code, 'Code copied.'));
+      header.append(langEl, copyBtn);
+
       const pre = document.createElement('pre');
-      pre.className = 'my-1 overflow-x-auto rounded-lg border border-base-600 bg-base-900 p-3';
+      pre.className = 'overflow-x-auto p-3';
       const codeEl = document.createElement('code');
       codeEl.className = 'whitespace-pre-wrap font-mono text-xs text-slate-200';
-      codeEl.textContent = codeLines.join('\n');
+      codeEl.textContent = code;
       pre.appendChild(codeEl);
-      parent.appendChild(pre);
+
+      wrapper.append(header, pre);
+      parent.appendChild(wrapper);
       codeLines.length = 0;
+      codeLang = '';
     }
   };
 
@@ -3606,6 +4241,7 @@ function renderAiMarkdown(parent: HTMLElement, text: string): void {
         inCode = false;
       } else {
         inCode = true;
+        codeLang = line.trimStart().slice(3).trim();
       }
       continue;
     }
@@ -3719,11 +4355,34 @@ async function newAiConversation(): Promise<void> {
   }
 }
 
+/** Serialises the active conversation into a readable plain-text dump. */
+function buildConversationContext(): string {
+  const active = conversations.find((c) => c.id === activeConversationId);
+  const title = active?.title ?? 'DailyPlanner AI';
+  const lines: string[] = [`# ${title}`, ''];
+  for (const m of aiMessages) {
+    if (m.role === 'user') {
+      lines.push('## User');
+      if (m.images.length > 0) lines.push(`[${m.images.length} image(s) attached]`);
+    } else if (m.role === 'assistant') {
+      lines.push('## Assistant');
+      if (m.toolCalls.length > 0) {
+        lines.push(`Tool calls: ${m.toolCalls.map((t) => t.name).join(', ')}`);
+      }
+    } else {
+      lines.push(`## Tool: ${m.toolName ?? 'unknown'}`);
+    }
+    if (m.content.trim() !== '') lines.push(m.content);
+    lines.push('');
+  }
+  return lines.join('\n').trim();
+}
+
 async function renameAiConversation(): Promise<void> {
   if (!activeConversationId) return;
   const current =
     conversations.find((c) => c.id === activeConversationId)?.title ?? '';
-  const title = window.prompt('Rename conversation:', current);
+  const title = await showPrompt({ title: 'Rename conversation', value: current });
   if (title === null) return;
   const trimmed = title.trim();
   if (!trimmed) return;
@@ -3744,7 +4403,7 @@ async function renameAiConversation(): Promise<void> {
 async function deleteAiConversation(id?: string): Promise<void> {
   const conversationId = id ?? activeConversationId;
   if (!conversationId) return;
-  if (!window.confirm('Delete this conversation? This cannot be undone.')) return;
+  if (!(await showConfirm({ message: 'Delete this conversation? This cannot be undone.', danger: true }))) return;
   try {
     if (aiStreaming) await window.ai.stop();
     const res = await window.ai.deleteConversation(conversationId);
@@ -3771,14 +4430,22 @@ async function sendAiMessage(): Promise<void> {
   if (aiStreaming) return;
   const text = aiComposer.value.trim();
   const attachments = aiAttachments;
-  if (!text && attachments.length === 0) return;
+  const images = aiImageAttachments.map((a) => a.dataUrl);
+  if (!text && attachments.length === 0 && images.length === 0) return;
   if (aiSettings.apiKey.trim() === '') {
     showAiError('Add your DeepSeek API key in Settings first.');
+    return;
+  }
+  if (images.length > 0 && !aiModelSupportsVision(aiSettings.model)) {
+    showAiError(
+      'Photos need a vision model. Select "deepseek-flash" in Settings → DeepSeek AI.'
+    );
     return;
   }
 
   const combined = aiCombine(text, attachments);
   aiAttachments = [];
+  aiImageAttachments = [];
   aiComposer.value = '';
   renderAiAttachments();
   clearAiError();
@@ -3795,6 +4462,7 @@ async function sendAiMessage(): Promise<void> {
     conversationId: activeConversationId ?? '',
     role: 'user',
     content: combined,
+    images,
     toolCalls: [],
     toolCallId: null,
     toolName: null,
@@ -3803,7 +4471,7 @@ async function sendAiMessage(): Promise<void> {
   renderAiChat();
 
   try {
-    const res = await window.ai.send(combined, activeConversationId);
+    const res = await window.ai.send(combined, activeConversationId, images);
     if (!res.ok) {
       aiMessages = aiMessages.filter((m) => m.id !== localId);
       aiStreaming = false;
@@ -3860,7 +4528,7 @@ function updateAiNoteTitleCount(): void {
 function openAiNoteModal(content: string): void {
   pendingAiNoteContent = content;
   aiNoteTitleInput.value = aiNoteTitle(content).slice(0, 200);
-  aiNoteFormError.textContent = '';
+  setFormError(aiNoteFormError, '');
   updateAiNoteTitleCount();
   aiNoteModal.classList.remove('hidden');
   aiNoteModal.classList.add('flex');
@@ -3876,17 +4544,17 @@ function closeAiNoteModal(): void {
 
 async function handleAiNoteSubmit(e: Event): Promise<void> {
   e.preventDefault();
-  aiNoteFormError.textContent = '';
+  setFormError(aiNoteFormError, '');
 
   const name = aiNoteTitleInput.value.trim();
   if (name === '') {
-    aiNoteFormError.textContent = 'Note title is required.';
+    setFormError(aiNoteFormError, 'Note title is required.');
     aiNoteTitleInput.focus();
     return;
   }
   const content = pendingAiNoteContent ?? '';
   if (content === '') {
-    aiNoteFormError.textContent = 'Nothing to save.';
+    setFormError(aiNoteFormError, 'Nothing to save.');
     return;
   }
 
@@ -3897,10 +4565,10 @@ async function handleAiNoteSubmit(e: Event): Promise<void> {
       closeAiNoteModal();
       setMessage(`Saved to notes: ${res.note.name}`, 'success');
     } else {
-      aiNoteFormError.textContent = res.error || 'Could not save the note.';
+      setFormError(aiNoteFormError, res.error || 'Could not save the note.');
     }
   } catch (err) {
-    aiNoteFormError.textContent = 'Could not save the note.';
+    setFormError(aiNoteFormError, 'Could not save the note.');
     console.error(err);
   } finally {
     aiNoteSaveBtn.disabled = false;
@@ -3911,21 +4579,29 @@ async function handleAiFileSelect(): Promise<void> {
   const files = Array.from(aiAttachInput.files ?? []);
   aiAttachInput.value = '';
   for (const file of files) {
+    // Only the size matters: every file type is accepted up to the 10 MB cap.
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      showAiError(`"${file.name}" is too large (limit 10 MB).`);
+      continue;
+    }
     try {
-      if (file.size > MAX_ATTACHMENT_BYTES) {
-        showAiError(`"${file.name}" is too large (limit 128 KB).`);
-        continue;
+      if (file.type.startsWith('image/')) {
+        if (aiImageAttachments.length >= MAX_IMAGE_ATTACHMENTS) {
+          showAiError(`You can attach up to ${MAX_IMAGE_ATTACHMENTS} photos per message.`);
+          continue;
+        }
+        const dataUrl = await processImageFile(file);
+        aiImageAttachments.push({ name: file.name, dataUrl });
+      } else {
+        const content = await file.text();
+        if (content.includes('\u0000') || looksBinary(content)) {
+          // Binary file (PDF, ZIP, …): carry it inline as a base64 data URL.
+          const dataUrl = await readFileAsDataUrl(file);
+          aiAttachments.push({ name: file.name, content: dataUrl });
+        } else {
+          aiAttachments.push({ name: file.name, content });
+        }
       }
-      const content = await file.text();
-      if (content.trim() === '') {
-        showAiError(`"${file.name}" is empty.`);
-        continue;
-      }
-      if (content.includes('\u0000') || looksBinary(content)) {
-        showAiError('Only text files can be attached — DeepSeek is text-only.');
-        continue;
-      }
-      aiAttachments.push({ name: file.name, content });
     } catch (err) {
       showAiError(`Could not read "${file.name}".`);
     }
@@ -3936,6 +4612,64 @@ async function handleAiFileSelect(): Promise<void> {
 function looksBinary(content: string): boolean {
   const replacement = (content.match(/\uFFFD/g) ?? []).length;
   return replacement > (content.length * 5) / 100;
+}
+
+// ---- Photo attachments (downscaled and sent as multimodal image parts) ----
+
+const MAX_IMAGE_DIMENSION = 2048;
+const MAX_IMAGE_ATTACHMENTS = 4;
+/** Above this many characters a data URL is re-encoded to stay compact. */
+const MAX_IMAGE_DATA_URL_LENGTH = 8_000_000;
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Not a valid image.'));
+    img.src = src;
+  });
+}
+
+/**
+ * Normalises an attached photo into a compact data URL. Small images pass
+ * through unchanged; larger ones are downscaled (longest side capped at
+ * {@link MAX_IMAGE_DIMENSION}px) and re-encoded as JPEG so the request stays
+ * well under the API's body-size limit.
+ */
+async function processImageFile(file: File): Promise<string> {
+  const dataUrl = await readFileAsDataUrl(file);
+  const img = await loadImageElement(dataUrl);
+  const width = img.naturalWidth || img.width;
+  const height = img.naturalHeight || img.height;
+  if (
+    width <= MAX_IMAGE_DIMENSION &&
+    height <= MAX_IMAGE_DIMENSION &&
+    dataUrl.length <= MAX_IMAGE_DATA_URL_LENGTH
+  ) {
+    return dataUrl;
+  }
+
+  const scale = Math.min(1, MAX_IMAGE_DIMENSION / Math.max(width, height));
+  const targetW = Math.max(1, Math.round(width * scale));
+  const targetH = Math.max(1, Math.round(height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Could not process the image.');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, targetW, targetH);
+  ctx.drawImage(img, 0, 0, targetW, targetH);
+  return canvas.toDataURL('image/jpeg', 0.9);
 }
 
 // ---- Streaming event handling ----
@@ -3970,10 +4704,12 @@ function handleAiEvent(event: AiEvent): void {
       if (mode === 'ai') renderAiMessages();
       break;
     case 'approval': {
-      const allowed = window.confirm(
-        `The assistant wants to run "${event.call.name}" on your data. Allow it?`
-      );
-      void window.ai.resolveApproval(allowed);
+      void showConfirm({
+        title: 'Approve action',
+        message: `The assistant wants to run "${event.call.name}" on your data. Allow it?`,
+        okLabel: 'Allow',
+        cancelLabel: 'Deny',
+      }).then((allowed) => window.ai.resolveApproval(allowed));
       break;
     }
     case 'error':
@@ -4068,12 +4804,29 @@ boardModal.addEventListener('click', (e) => {
   if (e.target === boardModal) closeBoardModal();
 });
 
+// Scroll the boards bar horizontally with a vertical wheel/trackpad gesture.
+kanbanBoardBar.addEventListener(
+  'wheel',
+  (e) => {
+    if (Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return; // native horizontal scroll
+    if (e.deltaY === 0) return;
+    e.preventDefault();
+    kanbanBoardBar.scrollLeft += e.deltaY;
+  },
+  { passive: false }
+);
+
 // ---- Kanban column wiring ----
 
 kanbanColumnForm.addEventListener('submit', (e) => void handleKanbanColumnSubmit(e));
 kanbanColumnCancelBtn.addEventListener('click', closeKanbanColumnModal);
 kanbanColumnModal.addEventListener('click', (e) => {
   if (e.target === kanbanColumnModal) closeKanbanColumnModal();
+});
+
+kanbanArchivedCloseBtn.addEventListener('click', closeArchivedColumnsModal);
+kanbanArchivedModal.addEventListener('click', (e) => {
+  if (e.target === kanbanArchivedModal) closeArchivedColumnsModal();
 });
 
 // The Backlog sidebar is a persistent drop target for note cards.
@@ -4163,6 +4916,13 @@ aiAttachInput.addEventListener('change', () => void handleAiFileSelect());
 aiOpenSettingsBtn.addEventListener('click', () => setSettingsOpen(true));
 aiRenameBtn.addEventListener('click', () => void renameAiConversation());
 aiDeleteBtn.addEventListener('click', () => void deleteAiConversation());
+aiCopyContextBtn.addEventListener('click', () => {
+  if (aiMessages.length === 0) {
+    setMessage('Nothing to copy.', 'error');
+    return;
+  }
+  void copyText(buildConversationContext(), 'Conversation copied.');
+});
 
 aiSaveKeyBtn.addEventListener('click', () => {
   void (async () => {
@@ -4205,6 +4965,14 @@ aiTemperature.addEventListener('change', () => {
   })();
 });
 
+// ---- MCP server wiring ----
+
+mcpTransport.addEventListener('change', syncMcpTransportFields);
+mcpSaveBtn.addEventListener('click', () => void saveMcpServer());
+mcpTestBtn.addEventListener('click', () => void testMcpServer(mcpFormToServer()));
+mcpClearBtn.addEventListener('click', clearMcpForm);
+syncMcpTransportFields();
+
 document.addEventListener('keydown', (e) => {
   // Escape: close the top-most modal or the settings panel.
   if (e.key === 'Escape') {
@@ -4220,6 +4988,8 @@ document.addEventListener('keydown', (e) => {
       closeBoardModal();
     } else if (!kanbanColumnModal.classList.contains('hidden')) {
       closeKanbanColumnModal();
+    } else if (!kanbanArchivedModal.classList.contains('hidden')) {
+      closeArchivedColumnsModal();
     } else if (settingsOpen) {
       setSettingsOpen(false);
     }

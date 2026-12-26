@@ -21,9 +21,20 @@ data class AiSettings(
     companion object {
         const val MODEL_DEEPSEEK_CHAT = "deepseek-chat"
         const val MODEL_DEEPSEEK_REASONER = "deepseek-reasoner"
-        val MODELS = listOf(MODEL_DEEPSEEK_CHAT, MODEL_DEEPSEEK_REASONER)
+        /** Vision-capable model; required for photo attachments. */
+        const val MODEL_DEEPSEEK_FLASH = "deepseek-flash"
+        val MODELS = listOf(MODEL_DEEPSEEK_CHAT, MODEL_DEEPSEEK_REASONER, MODEL_DEEPSEEK_FLASH)
+
+        /**
+         * Models that accept image (`image_url`) content. The legacy
+         * `deepseek-v4-flash-vision-exp` name is still accepted by the API.
+         */
+        val VISION_MODELS = listOf(MODEL_DEEPSEEK_FLASH, "deepseek-v4-flash-vision-exp")
     }
 }
+
+/** Whether a model name can see attached photos. */
+fun aiModelSupportsVision(model: String): Boolean = model in AiSettings.VISION_MODELS
 
 private val Context.aiDataStore by preferencesDataStore(name = "ai_settings")
 

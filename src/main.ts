@@ -35,8 +35,11 @@ import {
   deleteBoard,
   reorderBoards,
   listKanbanColumns,
+  listArchivedKanbanColumns,
   createKanbanColumn,
   renameKanbanColumn,
+  archiveKanbanColumn,
+  unarchiveKanbanColumn,
   deleteKanbanColumn,
   reorderKanbanColumns,
   listConversations,
@@ -59,6 +62,7 @@ import {
   saveAiTemperature,
 } from './ai-settings';
 import { importLegacyData } from './migrate-legacy';
+import { deleteMcpServer, listMcpServers, testMcpServer, upsertMcpServer } from './mcp';
 import { clearSession, loadSession, saveSession } from './session';
 import { createTrayIcon } from './tray-icon';
 import type {
@@ -72,10 +76,12 @@ import type {
   LinkCreateInput,
   LinkCheckResult,
   LinkUpdateInput,
+  McpServerConfig,
   NoteCreateInput,
   NoteUpdateInput,
   ToolCall,
 } from './types';
+import { aiModelSupportsVision } from './types';
 
 /**
  * When launched as `dailyplanner --hidden` (or `--start-in-tray`) the app
@@ -143,6 +149,67 @@ function restoreSession(): void {
 }
 
 // ---- Window & tray ----
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Shows a fatal error in an app-owned window instead of the native
+ * `dialog.showErrorBox`. Used only before the main window exists (e.g. the
+ * database could not be opened).
+ */
+function showFatalError(title: string, message: string): void {
+  const win = new BrowserWindow({
+    width: 520,
+    height: 320,
+    resizable: false,
+    autoHideMenuBar: true,
+    webPreferences: { contextIsolation: true, nodeIntegration: false },
+  });
+  win.setMenu(null);
+  win.setMenuBarVisibility(false);
+
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>${escapeHtml(title)}</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    background: #0f172a; color: #e2e8f0; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  }
+  .box { width: 100%; max-width: 460px; padding: 28px; }
+  h1 { margin: 0 0 12px; font-size: 18px; font-weight: 700; color: #f8fafc; }
+  p { margin: 0; font-size: 13px; line-height: 1.5; color: #cbd5e1; white-space: pre-wrap; word-break: break-word; }
+  button {
+    margin-top: 22px; padding: 9px 18px; border: 0; border-radius: 8px;
+    background: #6366f1; color: #fff; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  button:hover { background: #4f46e5; }
+</style>
+</head>
+<body>
+  <div class="box">
+    <h1>${escapeHtml(title)}</h1>
+    <p>${escapeHtml(message)}</p>
+    <button id="ok">OK</button>
+  </div>
+  <script>document.getElementById('ok').addEventListener('click', function () { window.close(); });</script>
+</body>
+</html>`;
+
+  win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+  win.on('closed', () => app.exit(1));
+}
 
 function createWindow(): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -685,6 +752,14 @@ ipcMain.handle('kanban:list', (_event, { boardId }: { boardId: string }) => {
   return listKanbanColumns(userId, boardId);
 });
 
+ipcMain.handle('kanban:listArchived', (_event, { boardId }: { boardId: string }) => {
+  const userId = requireUser();
+  if (userId === null) {
+    return { ok: false, error: 'Not authenticated.' };
+  }
+  return listArchivedKanbanColumns(userId, boardId);
+});
+
 ipcMain.handle(
   'kanban:create',
   (_event, { input }: { input: KanbanColumnCreateInput }) => {
@@ -713,6 +788,22 @@ ipcMain.handle('kanban:delete', (_event, { id }: { id: string }) => {
     return { ok: false, error: 'Not authenticated.' };
   }
   return deleteKanbanColumn(userId, id);
+});
+
+ipcMain.handle('kanban:archive', (_event, { id }: { id: string }) => {
+  const userId = requireUser();
+  if (userId === null) {
+    return { ok: false, error: 'Not authenticated.' };
+  }
+  return archiveKanbanColumn(userId, id);
+});
+
+ipcMain.handle('kanban:unarchive', (_event, { id }: { id: string }) => {
+  const userId = requireUser();
+  if (userId === null) {
+    return { ok: false, error: 'Not authenticated.' };
+  }
+  return unarchiveKanbanColumn(userId, id);
 });
 
 ipcMain.handle(
@@ -797,7 +888,14 @@ ipcMain.handle('ai:listMessages', (_event, { conversationId }: { conversationId:
 /** Starts a chat turn. Runs the agent loop in the background and streams events. */
 ipcMain.handle(
   'ai:send',
-  (_event, { text, conversationId }: { text: string; conversationId: string | null }) => {
+  (
+    _event,
+    {
+      text,
+      conversationId,
+      images,
+    }: { text: string; conversationId: string | null; images?: unknown }
+  ) => {
     const userId = requireUser();
     if (userId === null) return { ok: false, error: 'Not authenticated.' };
 
@@ -809,7 +907,25 @@ ipcMain.handle(
       return { ok: false, error: 'A conversation is already running.' };
     }
     const content = String(text ?? '').trim();
-    if (!content) {
+
+    // Sanitise the attached photos: only inline image data URLs, capped at a
+    // handful per message so the request body stays well under the API limit.
+    const imageUrls = Array.isArray(images)
+      ? images
+          .filter(
+            (url): url is string =>
+              typeof url === 'string' && url.startsWith('data:image/')
+          )
+          .slice(0, 4)
+      : [];
+    if (imageUrls.length > 0 && !aiModelSupportsVision(settings.model)) {
+      return {
+        ok: false,
+        error:
+          'Photos need a vision model. Select "deepseek-flash" in Settings → DeepSeek AI.',
+      };
+    }
+    if (!content && imageUrls.length === 0) {
       return { ok: false, error: 'Message is empty.' };
     }
 
@@ -824,7 +940,11 @@ ipcMain.handle(
     }
 
     if (messageCount(conversationIdFinal) === 0) {
-      renameConversation(userId, conversationIdFinal, autoTitle(content));
+      renameConversation(
+        userId,
+        conversationIdFinal,
+        content !== '' ? autoTitle(content) : 'Photo'
+      );
     }
 
     const userMessage: AiMessage = {
@@ -832,6 +952,7 @@ ipcMain.handle(
       conversationId: conversationIdFinal,
       role: 'user',
       content,
+      images: imageUrls,
       toolCalls: [],
       toolCallId: null,
       toolName: null,
@@ -914,6 +1035,20 @@ ipcMain.handle('ai:resolveApproval', (_event, { approved }: { approved: boolean 
   return { ok: true };
 });
 
+// ---- IPC handlers for MCP servers ----
+
+ipcMain.handle('mcp:listServers', () => ({ ok: true, servers: listMcpServers() }));
+
+ipcMain.handle('mcp:saveServer', (_event, { server }: { server: McpServerConfig }) =>
+  upsertMcpServer(server)
+);
+
+ipcMain.handle('mcp:deleteServer', (_event, { id }: { id: string }) => deleteMcpServer(id));
+
+ipcMain.handle('mcp:testServer', async (_event, { server }: { server: McpServerConfig }) =>
+  testMcpServer(server)
+);
+
 ipcMain.handle('clipboard:writeText', (_event, { text }: { text: string }) => {
   clipboard.writeText(text);
   return { ok: true };
@@ -993,12 +1128,11 @@ if (!hasSingleInstanceLock) {
     // here is what turned a lock error into an unexplained "Something went
     // wrong" in the UI.
     console.error('Fatal: failed to initialise the database.', err);
-    dialog.showErrorBox(
+    showFatalError(
       'Cannot open the database',
       `The app could not open its database file.\n\n${String(err)}\n\n` +
         'Close any other running copy of the app and try again.'
     );
-    app.exit(1);
   });
 
   // Closing the window hides it to the tray (see the 'close' handler), so the
