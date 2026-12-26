@@ -305,6 +305,8 @@ const mcpFormError = $<HTMLParagraphElement>('mcp-form-error');
 const kanbanView = $<HTMLElement>('kanban-view');
 const kanbanBoardBar = $<HTMLElement>('kanban-board-bar');
 const kanbanBoard = $<HTMLElement>('kanban-board');
+const kanbanBoardScrollbar = $<HTMLElement>('kanban-board-scrollbar');
+const kanbanBoardScrollbarThumb = $<HTMLElement>('kanban-board-scrollbar-thumb');
 
 // Kanban archived columns modal
 const kanbanArchivedModal = $<HTMLDivElement>('kanban-archived-modal');
@@ -3068,6 +3070,37 @@ function renderBoardBar(): void {
     archivedBtn.addEventListener('click', () => openArchivedColumnsModal());
     kanbanBoardBar.appendChild(archivedBtn);
   }
+
+  syncBoardScrollbar();
+}
+
+/** Keeps the boards bar's top scrollbar in sync with its scroll position. */
+function syncBoardScrollbar(): void {
+  const { scrollWidth, clientWidth } = kanbanBoardBar;
+  const overflow = scrollWidth - clientWidth;
+  if (overflow <= 0) {
+    kanbanBoardScrollbar.classList.add('hidden');
+    return;
+  }
+  kanbanBoardScrollbar.classList.remove('hidden');
+
+  const trackWidth = kanbanBoardScrollbar.clientWidth;
+  const thumbWidth = Math.max(24, (clientWidth / scrollWidth) * trackWidth);
+  const maxThumbX = trackWidth - thumbWidth;
+  const thumbX = (kanbanBoardBar.scrollLeft / overflow) * maxThumbX;
+
+  kanbanBoardScrollbarThumb.style.width = `${thumbWidth}px`;
+  kanbanBoardScrollbarThumb.style.transform = `translateX(${thumbX}px)`;
+}
+
+/** Scrolls the boards bar so the thumb centres under a pointer X position. */
+function scrollBoardBarToClientX(clientX: number): void {
+  const track = kanbanBoardScrollbar.getBoundingClientRect();
+  const thumbWidth = kanbanBoardScrollbarThumb.getBoundingClientRect().width;
+  const maxThumbX = track.width - thumbWidth;
+  if (maxThumbX <= 0) return;
+  const ratio = Math.min(1, Math.max(0, (clientX - track.left - thumbWidth / 2) / maxThumbX));
+  kanbanBoardBar.scrollLeft = ratio * (kanbanBoardBar.scrollWidth - kanbanBoardBar.clientWidth);
 }
 
 function makeBoardChip(board: Board): HTMLElement {
@@ -4815,6 +4848,30 @@ kanbanBoardBar.addEventListener(
   },
   { passive: false }
 );
+
+// Keep the boards bar's top scrollbar in sync with scroll/resize.
+kanbanBoardBar.addEventListener('scroll', syncBoardScrollbar);
+window.addEventListener('resize', syncBoardScrollbar);
+
+// Draggable thumb + clickable track for the boards bar scrollbar.
+let boardScrollbarDragging = false;
+kanbanBoardScrollbarThumb.addEventListener('pointerdown', (e) => {
+  boardScrollbarDragging = true;
+  kanbanBoardScrollbarThumb.setPointerCapture(e.pointerId);
+  e.preventDefault();
+});
+kanbanBoardScrollbarThumb.addEventListener('pointermove', (e) => {
+  if (boardScrollbarDragging) scrollBoardBarToClientX(e.clientX);
+});
+const endBoardScrollbarDrag = () => {
+  boardScrollbarDragging = false;
+};
+kanbanBoardScrollbarThumb.addEventListener('pointerup', endBoardScrollbarDrag);
+kanbanBoardScrollbarThumb.addEventListener('pointercancel', endBoardScrollbarDrag);
+kanbanBoardScrollbar.addEventListener('pointerdown', (e) => {
+  if (e.target === kanbanBoardScrollbarThumb) return;
+  scrollBoardBarToClientX(e.clientX);
+});
 
 // ---- Kanban column wiring ----
 

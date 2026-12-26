@@ -93,3 +93,34 @@
   min-width: max-content;
   white-space: nowrap;
 }
+
+/* The boards bar scrolls horizontally but shows its scrollbar on TOP
+   (instead of the browser-default bottom), as a thin draggable strip. */
+#kanban-board-bar {
+  scrollbar-width: none;
+}
+
+#kanban-board-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.kanban-board-scrollbar {
+  position: relative;
+  height: 6px;
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+
+.kanban-board-scrollbar-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  min-width: 24px;
+  border-radius: 9999px;
+  background: #3d3d3d;
+}
+
+.kanban-board-scrollbar-thumb:hover {
+  background: #5c5c5c;
+}
