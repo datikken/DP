@@ -76,11 +76,13 @@ import com.example.dailyplanner.ui.theme.Base800
 import com.example.dailyplanner.ui.theme.Base900
 import com.example.dailyplanner.ui.theme.Brand
 import com.example.dailyplanner.ui.theme.BrandLight
+import com.example.dailyplanner.ui.theme.OnBrand
 import com.example.dailyplanner.ui.theme.Slate100
 import com.example.dailyplanner.ui.theme.Slate200
 import com.example.dailyplanner.ui.theme.Slate300
 import com.example.dailyplanner.ui.theme.Slate400
 import com.example.dailyplanner.ui.theme.Slate500
+import com.example.dailyplanner.ui.theme.themedVerticalScrollbar
 
 /**
  * Helper object providing Markdown syntax application for [TextFieldValue] selections.
@@ -309,6 +311,7 @@ fun MarkdownNoteTextField(
 
         // Main Textarea or Rendered Preview
         if (isPreviewMode) {
+            val previewScrollState = rememberScrollState()
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -317,7 +320,8 @@ fun MarkdownNoteTextField(
                     .background(Base700)
                     .border(1.dp, Base600, RoundedCornerShape(8.dp))
                     .padding(12.dp)
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(previewScrollState)
+                    .themedVerticalScrollbar(previewScrollState)
             ) {
                 if (value.isBlank()) {
                     Text("Nothing to preview yet.", fontSize = 14.sp, color = Slate500)
@@ -639,7 +643,7 @@ private fun TaskRowView(
             colors = CheckboxDefaults.colors(
                 checkedColor = Brand,
                 uncheckedColor = Slate500,
-                checkmarkColor = Color.White
+                checkmarkColor = OnBrand
             ),
             modifier = Modifier
                 .size(28.dp)
@@ -730,7 +734,7 @@ private fun ModeTabButton(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (selected) Color.White else Slate400,
+            tint = if (selected) OnBrand else Slate400,
             modifier = Modifier.size(14.dp)
         )
         Spacer(Modifier.width(4.dp))
@@ -738,7 +742,7 @@ private fun ModeTabButton(
             text = text,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) Color.White else Slate400
+            color = if (selected) OnBrand else Slate400
         )
     }
 }

@@ -34,6 +34,16 @@ fun statusBadgeColors(status: Int?): Pair<Color, Color> = when {
 /** "n/a" when never checked, otherwise the code. */
 fun statusLabel(status: Int?): String = status?.toString() ?: "n/a"
 
+/**
+ * Text colour for the status circle's HTTP-code label, matching the desktop's
+ * statusLabelTextClass(): black on the light green/yellow fills, white on red
+ * and dark ones.
+ */
+fun statusLabelColor(status: Int?): Color = when {
+    status != null && status in 200..399 -> Color.Black
+    else -> Color.White.copy(alpha = 0.9f)
+}
+
 /** Empty placeholder for missing timestamps in the detail panel. */
 fun fmt(value: String?): String = value.orEmpty()
 

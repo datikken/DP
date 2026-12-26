@@ -47,6 +47,7 @@ import com.example.dailyplanner.ui.theme.Slate100
 import com.example.dailyplanner.ui.theme.Slate200
 import com.example.dailyplanner.ui.theme.Slate400
 import com.example.dailyplanner.ui.theme.Slate500
+import com.example.dailyplanner.ui.theme.themedVerticalScrollbar
 
 /**
  * The right-hand detail area: greeting header + logout, then either the empty
@@ -92,10 +93,12 @@ fun DetailPanel(
                 }
             }
         } else {
+            val scrollState = rememberScrollState()
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scrollState)
+                    .themedVerticalScrollbar(scrollState)
                     .padding(24.dp)
             ) {
                 DetailHeader(

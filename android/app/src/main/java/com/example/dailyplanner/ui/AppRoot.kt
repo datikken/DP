@@ -57,6 +57,7 @@ import com.example.dailyplanner.ui.theme.Base800
 import com.example.dailyplanner.ui.theme.Base900
 import com.example.dailyplanner.ui.theme.Brand
 import com.example.dailyplanner.ui.theme.BrandLight
+import com.example.dailyplanner.ui.theme.OnBrand
 import com.example.dailyplanner.ui.theme.RedError
 import com.example.dailyplanner.ui.theme.Slate300
 import com.example.dailyplanner.ui.theme.Slate400
@@ -244,7 +245,7 @@ private fun AppTopBar(
                         Icon(
                             imageVector = Icons.Filled.Add,
                             contentDescription = "New",
-                            tint = Color.White,
+                            tint = OnBrand,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -263,7 +264,7 @@ private fun AppTopBar(
                         Icon(
                             imageVector = Icons.Filled.Add,
                             contentDescription = "New",
-                            tint = Color.White,
+                            tint = OnBrand,
                             modifier = Modifier.size(18.dp)
                         )
                     }

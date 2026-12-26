@@ -27,6 +27,7 @@ import com.example.dailyplanner.ui.theme.Base600
 import com.example.dailyplanner.ui.theme.Base800
 import com.example.dailyplanner.ui.theme.Brand
 import com.example.dailyplanner.ui.theme.BrandLight
+import com.example.dailyplanner.ui.theme.OnBrand
 import com.example.dailyplanner.ui.theme.Slate300
 import com.example.dailyplanner.ui.theme.Slate500
 
@@ -91,7 +92,7 @@ fun SidebarHeader(
                 Icon(
                     imageVector = Icons.Filled.Add,
                     contentDescription = "New",
-                    tint = Color.White,
+                    tint = OnBrand,
                     modifier = Modifier.size(18.dp)
                 )
             }

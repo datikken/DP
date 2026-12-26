@@ -53,8 +53,10 @@ import com.example.dailyplanner.ui.ai.AiViewModel
 import com.example.dailyplanner.ui.theme.Base800
 import com.example.dailyplanner.ui.theme.Base900
 import com.example.dailyplanner.ui.theme.Brand
+import com.example.dailyplanner.ui.theme.OnBrand
 import com.example.dailyplanner.ui.theme.Slate200
 import com.example.dailyplanner.ui.theme.Slate400
+import com.example.dailyplanner.ui.theme.themedVerticalScrollbar
 
 @Composable
 fun SettingsScreen(
@@ -97,10 +99,12 @@ fun SettingsScreen(
             .fillMaxSize()
             .background(Base900)
     ) {
+        val scrollState = rememberScrollState()
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
+                .themedVerticalScrollbar(scrollState)
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -162,7 +166,7 @@ fun SettingsScreen(
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Brand)
             ) {
-                Text("Export SQL Backup", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Slate200)
+                Text("Export SQL Backup", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = OnBrand)
             }
 
             Spacer(Modifier.height(16.dp))
@@ -229,7 +233,7 @@ private fun DeepSeekAiSection(
             shape = RoundedCornerShape(8.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Brand)
         ) {
-            Text("Save API key", color = Slate200)
+            Text("Save API key", color = OnBrand)
         }
 
         Spacer(Modifier.height(20.dp))
@@ -404,7 +408,7 @@ private fun McpServersSection(
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Brand)
             ) {
-                Text(if (editingId == null) "Add server" else "Save server", color = Slate200)
+                Text(if (editingId == null) "Add server" else "Save server", color = OnBrand)
             }
             Button(
                 onClick = { onTest(buildServer()) },

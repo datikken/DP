@@ -66,11 +66,13 @@ import com.example.dailyplanner.ui.theme.Base800
 import com.example.dailyplanner.ui.theme.Base900
 import com.example.dailyplanner.ui.theme.Brand
 import com.example.dailyplanner.ui.theme.BrandLight
+import com.example.dailyplanner.ui.theme.OnBrand
 import com.example.dailyplanner.ui.theme.RedLight
 import com.example.dailyplanner.ui.theme.Slate100
 import com.example.dailyplanner.ui.theme.Slate200
 import com.example.dailyplanner.ui.theme.Slate400
 import com.example.dailyplanner.ui.theme.Slate500
+import com.example.dailyplanner.ui.theme.themedVerticalScrollbar
 
 /**
  * The notes view: a list of notes plus the selected note's content. On wide
@@ -195,7 +197,7 @@ private fun NoteList(
                     textAlign = TextAlign.Center
                 )
             }
-            else -> LazyColumn(Modifier.weight(1f), state = listState) {
+            else -> LazyColumn(Modifier.weight(1f).themedVerticalScrollbar(listState), state = listState) {
                 items(visible, key = { it.id }) { note ->
                     NoteRow(
                         note = note,
@@ -323,11 +325,11 @@ private fun NoteDetail(
                     Icon(
                         imageVector = Icons.Default.AutoAwesome,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = OnBrand,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text("Ask AI", fontSize = 13.sp, color = Color.White)
+                    Text("Ask AI", fontSize = 13.sp, color = OnBrand)
                 }
             }
 

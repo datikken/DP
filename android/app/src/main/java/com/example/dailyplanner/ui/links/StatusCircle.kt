@@ -52,7 +52,7 @@ fun StatusCircle(
                 text = status.toString(),
                 fontSize = 9.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color.White.copy(alpha = 0.9f)
+                color = statusLabelColor(status)
             )
         }
     }

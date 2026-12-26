@@ -79,10 +79,12 @@ import com.example.dailyplanner.ui.theme.Base800
 import com.example.dailyplanner.ui.theme.Base900
 import com.example.dailyplanner.ui.theme.Brand
 import com.example.dailyplanner.ui.theme.BrandLight
+import com.example.dailyplanner.ui.theme.OnBrand
 import com.example.dailyplanner.ui.theme.RedError
 import com.example.dailyplanner.ui.theme.Slate200
 import com.example.dailyplanner.ui.theme.Slate300
 import com.example.dailyplanner.ui.theme.Slate400
+import com.example.dailyplanner.ui.theme.themedVerticalScrollbar
 
 /**
  * The AI workspace: an agentic chat with DeepSeek. The conversation list,
@@ -280,7 +282,7 @@ private fun ConversationChip(title: String, selected: Boolean, onClick: () -> Un
         Text(
             text = title,
             fontSize = 13.sp,
-            color = if (selected) Color.White else Slate300,
+            color = if (selected) OnBrand else Slate300,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -310,7 +312,7 @@ private fun MissingApiKey(onOpenSettings: () -> Unit) {
             colors = ButtonDefaults.buttonColors(containerColor = Brand),
             shape = RoundedCornerShape(8.dp)
         ) {
-            Text("Open Settings", color = Color.White)
+            Text("Open Settings", color = OnBrand)
         }
     }
 }
@@ -347,7 +349,7 @@ private fun MessageList(
 
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp).themedVerticalScrollbar(listState),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         items(state.messages) { message ->
@@ -454,7 +456,7 @@ private fun UserBubble(content: String, images: List<String>) {
                     .background(Brand)
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
-                Text(parsed.text, color = Color.White, fontSize = 15.sp)
+                Text(parsed.text, color = OnBrand, fontSize = 15.sp)
             }
         }
     }

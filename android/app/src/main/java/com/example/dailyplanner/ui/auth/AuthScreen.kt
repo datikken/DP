@@ -51,6 +51,7 @@ import com.example.dailyplanner.ui.theme.Base700
 import com.example.dailyplanner.ui.theme.Base800
 import com.example.dailyplanner.ui.theme.Base900
 import com.example.dailyplanner.ui.theme.Brand
+import com.example.dailyplanner.ui.theme.OnBrand
 import com.example.dailyplanner.ui.theme.GreenLight
 import com.example.dailyplanner.ui.theme.RedLight
 import com.example.dailyplanner.ui.theme.Slate200
@@ -200,7 +201,7 @@ fun AuthScreen(
             ) {
                 if (busy) {
                     CircularProgressIndicator(
-                        color = androidx.compose.ui.graphics.Color.White,
+                        color = OnBrand,
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(20.dp)
                     )
@@ -209,7 +210,7 @@ fun AuthScreen(
                         text = if (mode == AuthMode.LOGIN) "Login" else "Create Account",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = androidx.compose.ui.graphics.Color.White
+                        color = OnBrand
                     )
                 }
             }
@@ -251,7 +252,7 @@ private fun ModeTab(
             text = label,
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) androidx.compose.ui.graphics.Color.White else Slate400
+            color = if (selected) OnBrand else Slate400
         )
     }
 }

@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Base application theme. Compose draws its own UI, so the XML theme
-         only needs to set the window background and disable the action bar. -->
+         only needs to set the window background and disable the action bar.
+         Everything matches the desktop's pure-black surface (#000000). -->
     <style name="Theme.DailyPlanner" parent="android:Theme.Material.NoActionBar">
-        <item name="android:statusBarColor">#1E1E2F</item>
-        <item name="android:navigationBarColor">#1E1E2F</item>
-        <item name="android:windowBackground">#1E1E2F</item>
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:windowBackground">#000000</item>
     </style>
 </resources>

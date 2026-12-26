@@ -42,6 +42,7 @@ import com.example.dailyplanner.ui.theme.Brand
 import com.example.dailyplanner.ui.theme.BrandLight
 import com.example.dailyplanner.ui.theme.Slate200
 import com.example.dailyplanner.ui.theme.Slate500
+import com.example.dailyplanner.ui.theme.themedVerticalScrollbar
 
 /**
  * The scrollable sidebar list. Pinned links form a group above the unpinned
@@ -104,7 +105,7 @@ fun SidebarList(
         }
     }
 
-    LazyColumn(modifier = modifier, state = listState) {
+    LazyColumn(modifier = modifier.themedVerticalScrollbar(listState), state = listState) {
         if (visible.isEmpty() && state.searchQuery.isNotBlank()) {
             item {
                 Text(
