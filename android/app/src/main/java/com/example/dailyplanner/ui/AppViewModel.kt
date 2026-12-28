@@ -56,6 +56,7 @@ data class AppUiState(
     // Session
     val session: StoredSession? = null,
     val sessionLoaded: Boolean = false,
+    val syncing: Boolean = false,
 
     // Auth form
     val authMode: AuthMode = AuthMode.LOGIN,
@@ -807,6 +808,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 _state.update { it.copy(message = UiMessage("Export failed: ${e.localizedMessage}", isError = true)) }
             }
+        }
+    }
+
+    fun sync(context: Context, code: String) {
+        val session = _state.value.session ?: return
+        if (_state.value.syncing) return
+        _state.update { it.copy(syncing = true) }
+        viewModelScope.launch {
+            val message = try {
+                withContext(Dispatchers.IO) {
+                    com.example.dailyplanner.data.PlannerSync.run(AppDatabase.get(context), session, code)
+                }
+                loadLinks()
+                loadNotes()
+                UiMessage("Links and notes synced")
+            } catch (e: Exception) {
+                UiMessage("Sync failed: ${e.localizedMessage ?: "Check the desktop pairing code and retry"}", isError = true)
+            }
+            _state.update { it.copy(syncing = false, message = message) }
         }
     }
 

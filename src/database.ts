@@ -654,7 +654,7 @@ function migrateToUuidPrimaryKeys(): void {
   }
 }
 
-function getDb(): Database {
+export function getDb(): Database {
   if (!db) {
     throw new Error('Database not initialized. Call initDatabase() first.');
   }

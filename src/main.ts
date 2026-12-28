@@ -399,6 +399,41 @@ ipcMain.handle('auth:session', () => {
   return { id: currentUserId, username: currentUsername };
 });
 
+import { getDb } from './database';
+import { mergePlanner, syncOnce } from './sync';
+
+let syncing = false;
+ipcMain.handle('settings:sync', async () => {
+  const id = currentUserId, name = currentUsername, win = mainWindow;
+  if (!id || !name || !win || syncing) return 'Sign in and run only one sync at a time.';
+  syncing = true;
+  try {
+    await syncOnce(input => {
+      if (currentUserId !== id) throw Error('Session changed.');
+      return mergePlanner(getDb(), id, name, input);
+    }, (codes, signal) => new Promise<void>(resolve => {
+      const contents = win.webContents;
+      const cancel = (event: Electron.IpcMainEvent) => {
+        if (event.sender === contents) resolve();
+      };
+      const close = () => resolve();
+      ipcMain.on('sync:cancel', cancel);
+      contents.once('destroyed', close);
+      contents.once('did-start-loading', close);
+      signal.addEventListener('abort', () => {
+        ipcMain.off('sync:cancel', cancel);
+        contents.off('destroyed', close);
+        contents.off('did-start-loading', close);
+        resolve();
+      }, { once: true });
+      contents.send('sync:pair', codes, name);
+    }));
+    return null;
+  } catch (e) {
+    return e instanceof Error ? e.message : 'Sync failed.';
+  } finally { syncing = false; }
+});
+
 ipcMain.handle('settings:exportSql', async () => {
   if (currentUserId === null) {
     return { ok: false, error: 'Not authenticated.' };

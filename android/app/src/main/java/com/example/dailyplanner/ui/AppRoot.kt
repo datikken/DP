@@ -151,6 +151,7 @@ fun AppRoot(viewModel: AppViewModel) {
 
                         WorkspaceMode.SETTINGS -> SettingsScreen(
                             state = state,
+                            onSync = viewModel::sync,
                             onExport = viewModel::exportDatabase,
                             onImport = viewModel::importDatabase,
                             onDismissMessage = viewModel::dismissMessage

@@ -94,6 +94,8 @@ declare global {
       reorder: (boardId: string, orderedIds: string[]) => Promise<KanbanColumnReorderResult>;
     };
     settings: {
+      sync: (pair: (codes: string[], name: string) => void) => Promise<string | null>;
+      cancelSync: () => void;
       exportSql: () => Promise<DatabaseBackupResult>;
       importSql: () => Promise<DatabaseBackupResult>;
     };

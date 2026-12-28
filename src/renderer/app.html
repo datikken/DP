@@ -10,6 +10,19 @@
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body class="block bg-base-900">
+    <dialog id="sync-dialog" class="m-auto w-full max-w-md rounded-xl border border-base-600 bg-base-800 p-6 text-center text-slate-100 backdrop:bg-black/70">
+      <h2 class="text-xl font-bold">Sync with Android</h2>
+      <p class="mt-2 text-sm">On the same Wi-Fi, sign in as <strong id="sync-name"></strong> and tap Settings → Database → Sync. Point the camera at this QR code.</p>
+      <canvas id="sync-qr" class="mx-auto my-4 max-w-full rounded-lg" aria-label="Private pairing code"></canvas>
+      <select id="sync-host" aria-label="Desktop network address" class="rounded-lg bg-base-700 p-2"></select>
+      <p class="mt-2 text-sm text-slate-400">Private · expires in 3 minutes</p>
+      <p class="text-xs text-slate-400">Connection timed out? Check that your firewall allows TCP 31473 from your phone.</p>
+      <details class="mt-2 text-sm"><summary class="cursor-pointer">Enter code manually</summary>
+        <code id="sync-code" class="block select-text break-all p-2"></code>
+      </details>
+      <p class="mt-3 text-xs text-slate-400">Newer links and notes win. Desktop wins ties. Deleted items may return.</p>
+      <form method="dialog"><button class="mt-4 rounded-lg bg-base-600 px-4 py-2 text-sm font-semibold">Cancel</button></form>
+    </dialog>
     <div class="flex h-screen overflow-hidden">
       <!-- Sidebar: mode switcher + the active mode's list -->
       <aside id="app-sidebar" class="flex w-80 shrink-0 flex-col border-r border-base-700 bg-base-800">
@@ -860,6 +873,7 @@
                 Export or import all accounts, links, and notes as a standard SQL backup file.
               </p>
               <div class="mt-6 flex flex-wrap gap-3">
+                <button id="sync-btn" type="button" class="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-black transition hover:bg-brand-dark">Sync</button>
                 <button
                   id="export-sql-btn"
                   type="button"

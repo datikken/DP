@@ -28,7 +28,10 @@ class LinkRepository(
     private val noteDao = db.noteDao()
 
     private val timestampFormat =
-        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply {
+            // Match SQLite datetime('now') on desktop for sync comparisons.
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
 
     private fun now(): String = timestampFormat.format(Date())
 

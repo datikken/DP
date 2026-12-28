@@ -697,6 +697,8 @@ function setMode(next: Mode): void {
   mode = next;
   clearMessage();
   persistMode(mode);
+  if (next === 'links') void loadLinks();
+  if (next === 'notes') void Promise.all([loadNotes(), loadFolders()]);
   if (next === 'ai') void ensureAiLoaded();
   if (next === 'kanban') void ensureKanbanLoaded();
   renderModeChrome();
@@ -3200,7 +3202,9 @@ function selectBoard(id: string): void {
   activeBoardId = id;
   archivedColumns = [];
   renderBoardBar();
-  void loadKanbanColumns();
+  // Reload the boards list (picks up new/renamed/deleted boards) and then
+  // refresh this board's columns and cards from the database.
+  void loadBoards();
 }
 
 function openBoardModal(action: BoardModalAction, boardId: string | null): void {
@@ -4949,6 +4953,46 @@ noteDetailFolder.addEventListener('change', () => {
 
 logoutBtn.addEventListener('click', () => void logout());
 settingsBtn.addEventListener('click', () => setSettingsOpen(!settingsOpen));
+import QRCode from 'qrcode';
+
+const syncButton = $<HTMLButtonElement>('sync-btn');
+const pairingDialog = $<HTMLDialogElement>('sync-dialog');
+const syncHost = $<HTMLSelectElement>('sync-host');
+const syncCanvas = $<HTMLCanvasElement>('sync-qr');
+const manualCode = $<HTMLElement>('sync-code');
+
+function showPairing(codes: string[], name: string): void {
+  $('sync-name').textContent = name;
+  codes.sort((a, b) => Number(b.startsWith('192.168.')) - Number(a.startsWith('192.168.')));
+  syncHost.replaceChildren(...codes.map(code => new Option(code.split(':')[0], code)));
+  syncHost.hidden = codes.length === 1;
+  syncHost.onchange = () => {
+    manualCode.textContent = syncHost.value;
+    syncCanvas.hidden = false;
+    void QRCode.toCanvas(syncCanvas, 'dailyplanner:sync:1:' + syncHost.value, { width: 256 })
+      .catch(() => { syncCanvas.hidden = true; });
+  };
+  syncHost.dispatchEvent(new Event('change'));
+  pairingDialog.onclose = () => window.settings.cancelSync();
+  pairingDialog.showModal();
+}
+
+syncButton.addEventListener('click', async () => {
+  syncButton.disabled = true;
+  try {
+    const error = await window.settings.sync(showPairing);
+    await Promise.all([loadLinks(), loadNotes()]);
+    setMessage(error ?? 'Links and notes synced.', error ? 'error' : 'success');
+  } catch { setMessage('Could not complete sync.', 'error'); }
+  finally {
+    pairingDialog.onclose = null;
+    pairingDialog.close();
+    syncHost.replaceChildren();
+    syncCanvas.width = 0;
+    manualCode.textContent = '';
+    syncButton.disabled = false;
+  }
+});
 exportSqlBtn.addEventListener('click', () => void exportSqlBackup());
 importSqlBtn.addEventListener('click', () => void importSqlBackup());
 

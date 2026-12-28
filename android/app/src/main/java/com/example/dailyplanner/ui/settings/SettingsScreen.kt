@@ -1,6 +1,8 @@
 package com.example.dailyplanner.ui.settings
 
 import android.content.Context
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -61,6 +63,7 @@ import com.example.dailyplanner.ui.theme.themedVerticalScrollbar
 @Composable
 fun SettingsScreen(
     state: AppUiState,
+    onSync: (Context, String) -> Unit,
     onExport: (Context, Uri) -> Unit,
     onImport: (Context, Uri) -> Unit,
     onDismissMessage: () -> Unit
@@ -149,6 +152,62 @@ fun SettingsScreen(
             Spacer(Modifier.height(32.dp))
 
             SectionTitle("Database")
+            var pairing by remember { mutableStateOf(false) }
+            var code by remember { mutableStateOf("") }
+            var scanMessage by remember { mutableStateOf("") }
+            val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
+                pairing = true
+                val scanned = result.contents.orEmpty()
+                val prefix = "dailyplanner:sync:1:"
+                val payload = scanned.removePrefix(prefix)
+                val valid = scanned.startsWith(prefix) &&
+                    payload.matches(Regex("""(?:[0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}:[A-Za-z0-9_-]{22}"""))
+                code = if (valid) payload else ""
+                scanMessage = when {
+                    valid -> "Scanned ${payload.substringBefore(':')}. Confirm this is your computer."
+                    scanned.isEmpty() -> "Scan cancelled. Allow camera access or enter the code manually."
+                    else -> "Not a DailyPlanner sync QR code."
+                }
+            }
+            val scanQr = {
+                scanner.launch(ScanOptions()
+                    .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                    .setBeepEnabled(false)
+                    .setPrompt("Scan the QR code on your own computer"))
+            }
+            Button(onClick = scanQr, enabled = !state.syncing) {
+                Text(if (state.syncing) "Syncing…" else "Sync")
+            }
+            TextButton(enabled = !state.syncing, onClick = {
+                code = ""
+                scanMessage = ""
+                pairing = true
+            }) { Text("Enter code manually") }
+            if (pairing) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { pairing = false; code = "" },
+                    title = { Text("Sync links and notes") },
+                    text = {
+                        Column {
+                            Text("On the same Wi-Fi, open Settings → Sync on desktop with the same username. Newer edits win; desktop wins ties. Deleted items may return.")
+                            Button(onClick = scanQr) { Text("Scan again") }
+                            if (scanMessage.isNotEmpty()) Text(scanMessage)
+                            OutlinedTextField(value = code, onValueChange = { code = it; scanMessage = "" },
+                                singleLine = true, label = { Text("Desktop code") })
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(enabled = code.isNotBlank(), onClick = {
+                            onSync(context.applicationContext, code)
+                            pairing = false
+                            code = ""
+                        }) { Text("Sync") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pairing = false; code = "" }) { Text("Cancel") }
+                    }
+                )
+            }
             Spacer(Modifier.height(4.dp))
             Text(
                 text = "Export or import your database (users, links, and notes) in standard SQL format.",

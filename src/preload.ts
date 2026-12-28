@@ -136,6 +136,13 @@ const kanbanApi = {
 };
 
 const settingsApi = {
+  sync: async (pair: (codes: string[], name: string) => void): Promise<string | null> => {
+    const listener = (_event: Electron.IpcRendererEvent, codes: string[], name: string) => pair(codes, name);
+    ipcRenderer.once('sync:pair', listener);
+    try { return await ipcRenderer.invoke('settings:sync'); }
+    finally { ipcRenderer.off('sync:pair', listener); }
+  },
+  cancelSync: () => ipcRenderer.send('sync:cancel'),
   exportSql: (): Promise<DatabaseBackupResult> => ipcRenderer.invoke('settings:exportSql'),
   importSql: (): Promise<DatabaseBackupResult> => ipcRenderer.invoke('settings:importSql'),
 };
